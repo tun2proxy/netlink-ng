@@ -11,9 +11,9 @@ resolver = "2"
 
 [workspace.package]
 authors = ["Corentin Henry <corentinhenry@gmail.com>"]
+repository = "https://github.com/tun2proxy/netlink-ng"
 version = "0.25.0"
 license = "MIT"
-readme = "README.md"
 
 [workspace.dependencies]
 async-global-executor = "3.1.0"
@@ -28,11 +28,11 @@ libc = "0.2.191"
 log = "0.4.35"
 macaddr = "1.0.1"
 mio = "1.2.5"
-netlink-packet-audit = { path = "netlink-packet-audit" }
-netlink-packet-core = { path = "netlink-packet-core" }
-netlink-packet-route = { path = "netlink-packet-route" }
-netlink-proto = { path = "netlink-proto" }
-netlink-sys = { path = "netlink-sys" }
+netlink-packet-audit = { package = "netlink-packet-audit-ng", version = "0.25.0", path = "netlink-packet-audit" }
+netlink-packet-core = { package = "netlink-packet-core-ng", version = "0.25.0", path = "netlink-packet-core" }
+netlink-packet-route = { package = "netlink-packet-route-ng", version = "0.25.0", path = "netlink-packet-route" }
+netlink-proto = { package = "netlink-proto-ng", version = "0.25.0", path = "netlink-proto" }
+netlink-sys = { package = "netlink-sys-ng", version = "0.25.0", path = "netlink-sys" }
 nix = "0.32.0"
 pretty_assertions = "1.4.1"
 tokio = "1.54.1"

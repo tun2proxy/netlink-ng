@@ -1,13 +1,16 @@
 [package]
-name = "rtnetlink"
+name = "rtnetlink-ng"
 version.workspace = true
 edition = "2024"
 keywords = ["netlink", "ip", "linux"]
 license.workspace = true
-readme.workspace = true
-repository = "https://github.com/rust-netlink/rtnetlink"
+readme = "README.md"
+repository.workspace = true
 description = "manipulate linux networking resources via netlink"
 rust-version = "1.85"
+
+[lib]
+name = "rtnetlink"
 
 [features]
 test_as_root = []

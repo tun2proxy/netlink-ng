@@ -87,5 +87,5 @@ tcpdump -i nl0 -w netlink_capture_file.cap
    code is compilable on other platforms.
 
 [rtnetlink_man]: https://www.man7.org/linux/man-pages/man7/rtnetlink.7.html
-[rtnetlink_url]: https://docs.rs/rtnetlink
+[rtnetlink_url]: https://docs.rs/rtnetlink-ng
 [non_exhaustive_doc]: https://doc.rust-lang.org/stable/reference/attributes/type_system.html#the-non_exhaustive-attribute

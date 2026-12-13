@@ -1,12 +1,14 @@
 [package]
-name = "netlink-packet-core"
+name = "netlink-packet-core-ng"
 version.workspace = true
 edition = "2021"
 rust-version = "1.77"
 
-homepage = "https://github.com/rust-netlink/netlink-packet-core"
 keywords = ["netlink", "linux"]
 license.workspace = true
-readme.workspace = true
-repository = "https://github.com/rust-netlink/netlink-packet-core"
+readme = "README.md"
+repository.workspace = true
 description = "netlink packet types"
+
+[lib]
+name = "netlink_packet_core"

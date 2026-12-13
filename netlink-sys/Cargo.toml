@@ -1,13 +1,16 @@
 [package]
-name = "netlink-sys"
+name = "netlink-sys-ng"
 version.workspace = true
 edition = "2024"
 rust-version = "1.85"
 keywords = ["netlink", "ip", "linux"]
 license.workspace = true
-readme.workspace = true
-repository = "https://github.com/rust-netlink/netlink-sys"
+readme = "README.md"
+repository.workspace = true
 description = "netlink sockets, with optional integration with tokio"
+
+[lib]
+name = "netlink_sys"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -17,7 +20,10 @@ rustdoc-args = ["--generate-link-to-definition"]
 libc.workspace = true
 log = { workspace = true, optional = true }
 
-tokio = { workspace = true, optional = true, default-features = false, features = ["net", "rt"] }
+tokio = { workspace = true, optional = true, default-features = false, features = [
+    "net",
+    "rt",
+] }
 mio = { workspace = true, optional = true, features = ["os-poll", "os-ext"] }
 async-io = { workspace = true, optional = true }
 
@@ -26,7 +32,11 @@ async-io = { workspace = true, optional = true }
 [dev-dependencies]
 netlink-packet-audit.workspace = true
 netlink-packet-core.workspace = true
-tokio = { workspace = true, default-features = false, features = ["net", "macros", "rt-multi-thread"] }
+tokio = { workspace = true, default-features = false, features = [
+    "net",
+    "macros",
+    "rt-multi-thread",
+] }
 async-std = { workspace = true, features = ["attributes"] }
 
 [features]

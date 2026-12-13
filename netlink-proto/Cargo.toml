@@ -1,14 +1,17 @@
 [package]
-name = "netlink-proto"
+name = "netlink-proto-ng"
 version.workspace = true
 edition = "2024"
 rust-version = "1.85"
 
 keywords = ["netlink", "linux", "async"]
 license.workspace = true
-readme.workspace = true
-repository = "https://github.com/rust-netlink/netlink-proto"
+readme = "README.md"
+repository.workspace = true
 description = "async netlink protocol"
+
+[lib]
+name = "netlink_proto"
 
 [dependencies]
 log.workspace = true
@@ -24,7 +27,11 @@ smol_socket = ["netlink-sys/smol_socket"]
 
 [dev-dependencies]
 libc.workspace = true
-tokio = { workspace = true, default-features = false, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, default-features = false, features = [
+    "macros",
+    "rt-multi-thread",
+    "time",
+] }
 
 [[example]]
 name = "dump_links_async"

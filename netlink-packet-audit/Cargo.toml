@@ -1,16 +1,17 @@
 [package]
-name = "netlink-packet-audit"
+name = "netlink-packet-audit-ng"
 version.workspace = true
 edition = "2021"
-
 keywords = ["netlink", "linux"]
 license.workspace = true
-readme.workspace = true
-repository = "https://github.com/rust-netlink/netlink-packet-audit"
+readme = "README.md"
+repository.workspace = true
 description = "netlink packet types"
+
+[lib]
+name = "netlink_packet_audit"
 
 [dependencies]
 bitflags.workspace = true
 netlink-packet-core.workspace = true
 zerocopy = { workspace = true, features = ["derive"] }
-
