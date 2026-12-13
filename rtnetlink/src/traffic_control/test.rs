@@ -70,7 +70,7 @@ fn _get_test_dummy_interface_index() -> i32 {
     }
 }
 
-fn _add_test_dummy_interface() -> i32 {
+fn _add_test_dummy_interface() -> Option<i32> {
     if _get_test_dummy_interface_index() == 0 {
         let output = Command::new("ip")
             .args(["link", "add", TEST_DUMMY_NIC, "type", "dummy"])
@@ -80,11 +80,12 @@ fn _add_test_dummy_interface() -> i32 {
             eprintln!(
                 "Failed to create dummy interface {TEST_DUMMY_NIC} : {output:?}"
             );
+            return None;
         }
-        assert!(output.status.success());
     }
 
-    _get_test_dummy_interface_index()
+    let ifindex = _get_test_dummy_interface_index();
+    (ifindex != 0).then_some(ifindex)
 }
 
 fn _remove_test_dummy_interface() {
@@ -260,7 +261,14 @@ async fn _get_chains(ifindex: i32) -> Vec<TcMessage> {
 #[test]
 #[cfg_attr(not(feature = "test_as_root"), ignore)]
 fn test_get_traffic_classes_filters_and_chains() {
-    let ifindex = _add_test_dummy_interface();
+    if !crate::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
+    let Some(ifindex) = _add_test_dummy_interface() else {
+        eprintln!("skipping: could not create a dummy interface");
+        return;
+    };
     _add_test_tclass_to_dummy();
     _add_test_filter_to_dummy();
     let tclasses = Runtime::new().unwrap().block_on(_get_tclasses(ifindex));

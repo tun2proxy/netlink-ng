@@ -390,6 +390,10 @@ mod tests {
     #[cfg_attr(not(feature = "test_as_root"), ignore)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn add_is_safe_in_multithreaded_runtime() {
+        if !crate::has_net_admin_capability() {
+            eprintln!("skipping: CAP_NET_ADMIN is not available");
+            return;
+        }
         let ns_name = format!("rtnetlink-ns-test-{}", std::process::id());
         let netns_path = Path::new(NETNS_PATH).join(&ns_name);
         let _cleanup = TestNamespace {
@@ -423,6 +427,10 @@ mod tests {
     #[cfg_attr(not(feature = "test_as_root"), ignore)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn concurrent_namespace_add_is_safe() {
+        if !crate::has_net_admin_capability() {
+            eprintln!("skipping: CAP_NET_ADMIN is not available");
+            return;
+        }
         let suffix = std::process::id();
         let first_name = format!("rtnetlink-ns-concurrent-{suffix}-1");
         let second_name = format!("rtnetlink-ns-concurrent-{suffix}-2");

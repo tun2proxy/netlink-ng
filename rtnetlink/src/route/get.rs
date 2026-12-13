@@ -14,6 +14,7 @@ use netlink_packet_route::{
 use crate::{try_rtnl, Error, Handle};
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct RouteGetRequest {
     handle: Handle,
     message: RouteMessage,
@@ -21,6 +22,7 @@ pub struct RouteGetRequest {
 
 /// Internet Protocol (IP) version.
 #[derive(Debug, Clone, Eq, PartialEq, PartialOrd)]
+#[non_exhaustive]
 pub enum IpVersion {
     /// IPv4
     V4,

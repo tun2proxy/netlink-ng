@@ -305,6 +305,10 @@ async fn route_dump_table_filter_is_enforced_without_strict_check() {
 #[tokio::test]
 #[cfg_attr(not(feature = "test_as_root"), ignore)]
 async fn route_dump_oif_filter_resolves_nexthop_id_without_strict_check() {
+    if !rtnetlink::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
     let fixture = NexthopRouteFixture::new();
 
     let (connection, handle, _) = new_connection().unwrap();

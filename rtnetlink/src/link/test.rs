@@ -16,6 +16,10 @@ const IFACE_NAME: &str = "wg142"; // rand?
 
 #[test]
 fn create_get_delete_wg() {
+    if !crate::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
     let rt = Runtime::new().unwrap();
     let handle = rt.block_on(_create_wg());
     assert!(handle.is_ok());
@@ -33,6 +37,10 @@ fn create_get_delete_wg() {
 
 #[test]
 fn create_get_delete_macvlan() {
+    if !crate::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
     const MACVLAN_IFACE_NAME: &str = "mvlan1";
     const LOWER_DEVICE_IDX: u32 = 2;
     const MACVLAN_MODE: MacVlanMode = MacVlanMode::Bridge;
@@ -85,6 +93,10 @@ fn create_get_delete_macvlan() {
 
 #[test]
 fn create_delete_vrf() {
+    if !crate::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
     const VRF_IFACE_NAME: &str = "vrf2222";
     const VRF_TABLE: u32 = 2222;
     let rt = Runtime::new().unwrap();
@@ -171,6 +183,10 @@ async fn _create_vrf(name: &str, table: u32) -> Result<LinkHandle, Error> {
 #[test]
 #[cfg_attr(not(feature = "test_as_root"), ignore)]
 fn create_get_delete_netkit() {
+    if !crate::has_net_admin_capability() {
+        eprintln!("skipping: CAP_NET_ADMIN is not available");
+        return;
+    }
     const NETKIT_IFACE_NAME: &str = "nk0";
     const NETKIT_PEER_NAME: &str = "nk0-peer";
     const NETKIT_MODE: NetkitMode = NetkitMode::L3;

@@ -71,6 +71,25 @@ mod rule;
 #[cfg(not(target_os = "freebsd"))]
 mod traffic_control;
 
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn has_net_admin_capability() -> bool {
+    const CAP_NET_ADMIN: u64 = 1 << 12;
+
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return false;
+    };
+    let Some(line) = status.lines().find(|line| line.starts_with("CapEff:"))
+    else {
+        return false;
+    };
+    let Some(value) = line.split_whitespace().nth(1) else {
+        return false;
+    };
+    u64::from_str_radix(value, 16)
+        .is_ok_and(|effective| effective & CAP_NET_ADMIN != 0)
+}
+
 #[cfg(feature = "tokio_socket")]
 pub use crate::connection::{
     new_connection, new_connection_with_strict_check, new_multicast_connection,

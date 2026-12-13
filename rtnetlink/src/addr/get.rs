@@ -15,6 +15,7 @@ use netlink_packet_route::{
 
 use crate::{try_rtnl, Error, Handle};
 
+#[must_use]
 pub struct AddressGetRequest {
     handle: Handle,
     message: AddressMessage,

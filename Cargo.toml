@@ -11,7 +11,7 @@ resolver = "2"
 
 [workspace.package]
 authors = ["Corentin Henry <corentinhenry@gmail.com>"]
-version = "1.0.0"
+version = "0.25.0"
 license = "MIT"
 readme = "README.md"
 

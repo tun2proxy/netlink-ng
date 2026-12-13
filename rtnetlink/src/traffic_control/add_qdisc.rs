@@ -187,6 +187,10 @@ mod test {
 
     #[test]
     fn test_new_qdisc() {
+        if !crate::has_net_admin_capability() {
+            eprintln!("skipping: CAP_NET_ADMIN is not available");
+            return;
+        }
         Runtime::new().unwrap().block_on(test_async_new_qdisc());
     }
 }
