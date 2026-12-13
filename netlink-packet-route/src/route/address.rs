@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use netlink_packet_core::{append_bytes, DecodeError, Emitable, EncodeError};
+use netlink_packet_core::{
+    append_bytes, DecodeError, EmitWriter, Emitable, EncodeError,
+};
 
 use crate::{
     ip::{parse_ipv4_addr, parse_ipv6_addr},
@@ -36,7 +37,7 @@ impl RouteAddress {
         Ok(match address_family {
             AddressFamily::Inet => Self::Inet(parse_ipv4_addr(payload)?),
             AddressFamily::Inet6 => Self::Inet6(parse_ipv6_addr(payload)?),
-            #[cfg(not(any(target_os = "android", target_os = "freebsd")))]
+            #[cfg(any(target_os = "linux", target_os = "fuchsia"))]
             AddressFamily::Mpls => Self::Mpls(MplsLabel::parse(payload)?),
             _ => Self::Other(payload.to_vec()),
         })
@@ -44,11 +45,11 @@ impl RouteAddress {
 }
 
 impl Emitable for RouteAddress {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::Inet(v) => append_bytes(out, &v.octets()),
             Self::Inet6(v) => append_bytes(out, &v.octets()),
-            Self::Mpls(v) => v.emit(out)?,
+            Self::Mpls(v) => v.emit_nested(out)?,
             Self::Other(v) => append_bytes(out, v.as_slice()),
         }
         Ok(())

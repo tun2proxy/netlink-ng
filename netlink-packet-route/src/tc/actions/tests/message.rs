@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-use netlink_packet_core::{DefaultNla, Emitable, Nla, NlaBuffer, Parseable};
+use netlink_packet_core::{
+    DefaultNla, EmitWriter, Emitable, Nla, NlaBuffer, Parseable,
+};
 
 use crate::{
     tc::{
@@ -383,7 +385,7 @@ fn tc_action_message_parse_back_default() {
 fn tc_action_message_parse_back_example_value() {
     let orig = TcActionMessage {
         header: TcActionMessageHeader {
-            family: AddressFamily::Other(99),
+            family: AddressFamily::Alg,
         },
         attributes: vec![
             Flags(TcActionMessageFlagsWithSelector {
@@ -414,7 +416,8 @@ fn tc_action_root_time_delta_native_byte_order() {
     let attr = RootTimeDelta(value);
 
     let mut payload = Vec::new();
-    attr.emit_value(&mut payload).unwrap();
+    let mut writer = EmitWriter::new(&mut payload);
+    attr.emit_value(&mut writer).unwrap();
     assert_eq!(payload, value.to_ne_bytes());
 
     let mut raw = Vec::new();

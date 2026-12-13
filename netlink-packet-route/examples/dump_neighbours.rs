@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use libc::NETLINK_ROUTE;
 use netlink_packet_core::{
     Emitable, NetlinkHeader, NetlinkMessage, NetlinkPayload, NLM_F_DUMP,
     NLM_F_REQUEST,
@@ -10,12 +11,10 @@ use netlink_packet_route::{
 };
 use netlink_sys::{Socket, SocketAddr};
 
-const NETLINK_ROUTE: isize = 0;
-
 fn main() {
-    let socket = Socket::new(NETLINK_ROUTE).unwrap();
+    let socket = Socket::new(NETLINK_ROUTE as isize).unwrap();
     let _port_number = socket.bind_auto().unwrap().port_number();
-    let kernel_addr = SocketAddr::new(0, 0);
+    socket.connect(&SocketAddr::new(0, 0)).unwrap();
 
     let mut nl_hdr = NetlinkHeader::default();
     nl_hdr.flags = NLM_F_DUMP | NLM_F_REQUEST;
@@ -31,13 +30,13 @@ fn main() {
     req.emit(&mut buf).unwrap();
 
     println!(">>> {req:?}");
-    socket.send_to(&buf[..], &kernel_addr, 0).unwrap();
+    socket.send(&buf[..], 0).unwrap();
 
     let mut receive_buffer = vec![0; 4096];
     let mut offset = 0;
 
     'outer: loop {
-        let (size, _) = socket.recv_from(&mut receive_buffer[..], 0).unwrap();
+        let size = socket.recv(&mut &mut receive_buffer[..], 0).unwrap();
 
         loop {
             let bytes = &receive_buffer[offset..];

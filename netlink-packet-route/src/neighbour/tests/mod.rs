@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(all(test, not(target_os = "freebsd")))]
+#[cfg(test)]
 mod bridge;
 #[cfg(test)]
 mod ip;

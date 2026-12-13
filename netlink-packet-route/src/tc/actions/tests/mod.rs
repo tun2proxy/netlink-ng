@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 pub mod action;
-#[cfg(not(target_os = "freebsd"))]
 pub mod header;
 pub mod message;
 pub mod mirror;

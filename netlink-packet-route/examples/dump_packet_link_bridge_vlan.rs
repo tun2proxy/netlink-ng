@@ -1,26 +1,20 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(not(target_os = "freebsd"))]
+use libc::NETLINK_ROUTE;
 use netlink_packet_core::{
     Emitable, NetlinkHeader, NetlinkMessage, NetlinkPayload, NLM_F_DUMP,
     NLM_F_REQUEST,
 };
-#[cfg(not(target_os = "freebsd"))]
 use netlink_packet_route::{
     link::{LinkAttribute, LinkExtentMask, LinkMessage},
     AddressFamily, RouteNetlinkMessage,
 };
-#[cfg(not(target_os = "freebsd"))]
 use netlink_sys::{Socket, SocketAddr};
 
-#[cfg(not(target_os = "freebsd"))]
-const NETLINK_ROUTE: isize = 0;
-
-#[cfg(not(target_os = "freebsd"))]
 fn main() {
-    let socket = Socket::new(NETLINK_ROUTE).unwrap();
+    let socket = Socket::new(NETLINK_ROUTE as isize).unwrap();
     let _port_number = socket.bind_auto().unwrap().port_number();
-    let kernel_addr = SocketAddr::new(0, 0);
+    socket.connect(&SocketAddr::new(0, 0)).unwrap();
 
     let mut message = LinkMessage::default();
     message.header.interface_family = AddressFamily::Bridge;
@@ -39,7 +33,7 @@ fn main() {
     packet.emit(&mut buf).unwrap();
 
     println!(">>> {packet:?}");
-    socket.send_to(&buf[..], &kernel_addr, 0).unwrap();
+    socket.send(&buf[..], 0).unwrap();
 
     let mut receive_buffer = vec![0; 4096];
     let mut offset = 0;
@@ -47,7 +41,7 @@ fn main() {
     // we set the NLM_F_DUMP flag so we expect a multipart rx_packet in
     // response.
     loop {
-        let (size, _) = socket.recv_from(&mut receive_buffer[..], 0).unwrap();
+        let size = socket.recv(&mut &mut receive_buffer[..], 0).unwrap();
 
         loop {
             let bytes = &receive_buffer[offset..];
@@ -70,9 +64,4 @@ fn main() {
             }
         }
     }
-}
-
-#[cfg(target_os = "freebsd")]
-fn main() {
-    eprintln!("This example requires Linux AF_BRIDGE support.");
 }

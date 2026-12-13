@@ -3,7 +3,7 @@
 mod attribute;
 mod header;
 mod message;
-#[cfg(all(test, not(target_os = "freebsd")))]
+#[cfg(test)]
 mod tests;
 
 pub use self::{
