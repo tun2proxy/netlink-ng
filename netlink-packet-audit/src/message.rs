@@ -6,7 +6,10 @@ use netlink_packet_core::{
     NetlinkPayload, Parseable, ParseableParametrized,
 };
 
-use crate::{rules::RuleMessage, StatusMessage};
+use crate::{
+    default::DefaultMessage, event::AuditEventType, rules::RuleMessage,
+    StatusMessage,
+};
 
 const AUDIT_GET: u16 = 1000;
 const AUDIT_SET: u16 = 1001;
@@ -38,11 +41,11 @@ pub enum AuditMessage {
     /// `AUDIT_PROCTITLE`, `AUDIT_FEATURE_CHANGE`, `AUDIT_REPLACE`,
     /// `AUDIT_KERN_MODULE`, `AUDIT_FANOTIFY`.
     ///
-    /// The first element of the tuple is the message type, and the second is
+    /// The first element of the tuple is the event type, and the second is
     /// the event data.
-    Event((u16, String)),
-    /// All the other events are parsed as such as they can be parsed also.
-    Other((u16, String)),
+    Event((AuditEventType, String)),
+    /// All the other messages are preserved as opaque messages.
+    Other(DefaultMessage),
 }
 
 impl AuditMessage {
@@ -79,8 +82,8 @@ impl AuditMessage {
             ListRules(_) => AUDIT_LIST_RULES,
             AddRule(_) => AUDIT_ADD_RULE,
             DelRule(_) => AUDIT_DEL_RULE,
-            Event((message_type, _)) => *message_type,
-            Other((message_type, _)) => *message_type,
+            Event((event_type, _)) => (*event_type).into(),
+            Other(message) => message.message_type(),
         }
     }
 }
@@ -96,10 +99,11 @@ impl Emitable for AuditMessage {
             DelRule(ref msg) => msg.emit(out),
             ListRules(Some(ref msg)) => msg.emit(out),
             ListRules(None) | GetStatus(None) => Ok(()),
-            Event((_, ref data)) | Other((_, ref data)) => {
+            Event((_, ref data)) => {
                 out.extend_from_slice(data.as_bytes());
                 Ok(())
             }
+            Other(message) => message.emit(out),
         }
     }
 }
@@ -140,14 +144,9 @@ impl ParseableParametrized<[u8], u16> for AuditMessage {
                 let data = parse_string(buf).context(
                     "failed to parse audit event data as a valid string",
                 )?;
-                Event((i, data))
+                Event((i.into(), data))
             }
-            i => {
-                let data = parse_string(buf).context(
-                    "failed to parse audit event data as a valid string",
-                )?;
-                Other((i, data))
-            }
+            i => Other(DefaultMessage::new(i, buf.to_vec())),
         };
         Ok(message)
     }
