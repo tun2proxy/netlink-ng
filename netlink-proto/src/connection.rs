@@ -546,7 +546,11 @@ where
     }
 }
 
-#[cfg(all(test, feature = "tokio_socket"))]
+#[cfg(all(
+    test,
+    feature = "tokio_socket",
+    any(target_os = "linux", target_os = "android", target_os = "freebsd")
+))]
 mod tests {
     use std::{
         cell::Cell,
@@ -562,7 +566,6 @@ mod tests {
     };
 
     use futures_util::StreamExt;
-    use libc::NETLINK_ROUTE as NETLINK_ROUTE_RAW;
     use netlink_packet_core::{
         DecodeError, DoneMessage, Emitable, EncodeError, EncodeErrorKind,
         NLM_F_ACK, NLM_F_REQUEST, NetlinkDeserializable, NetlinkHeader,
@@ -577,7 +580,7 @@ mod tests {
         sys::{AsyncSocket, SocketAddr},
     };
 
-    const NETLINK_ROUTE: isize = NETLINK_ROUTE_RAW as isize;
+    const NETLINK_ROUTE: isize = 0;
 
     #[derive(Debug)]
     struct Fake;

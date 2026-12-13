@@ -6,13 +6,12 @@ use std::{
     task::{Context, Poll},
 };
 
-use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::stream::{FusedStream, Stream};
 use netlink_packet_core::NetlinkMessage;
 use netlink_packet_route::RouteNetlinkMessage;
 use netlink_proto::{
     sys::{AsyncSocket, SocketAddr},
-    Connection,
+    Connection, NetlinkUnsolicitedStream,
 };
 
 use crate::{Handle, MulticastGroup};
@@ -27,11 +26,11 @@ type ReceivedMessage = (NetlinkMessage<RouteNetlinkMessage>, SocketAddr);
 /// can change it without breaking the public API.
 #[derive(Debug)]
 pub struct NetlinkMessageStream {
-    receiver: UnboundedReceiver<ReceivedMessage>,
+    receiver: NetlinkUnsolicitedStream<RouteNetlinkMessage>,
 }
 
 impl NetlinkMessageStream {
-    fn new(receiver: UnboundedReceiver<ReceivedMessage>) -> Self {
+    fn new(receiver: NetlinkUnsolicitedStream<RouteNetlinkMessage>) -> Self {
         Self { receiver }
     }
 
@@ -51,7 +50,12 @@ impl Stream for NetlinkMessageStream {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.receiver).poll_next(cx)
+        match Pin::new(&mut self.receiver).poll_next(cx) {
+            Poll::Ready(Some(Ok(item))) => Poll::Ready(Some(item)),
+            Poll::Ready(Some(Err(_))) => Poll::Ready(None),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
     }
 }
 

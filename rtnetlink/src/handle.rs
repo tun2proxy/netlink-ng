@@ -94,7 +94,8 @@ impl Handle {
            // `use<>` captures no generic parameters or lifetimes, so the
            // returned future does not borrow `self`.
            + use<> {
-        self.connection.closed()
+        let closed = self.connection.closed();
+        async move { closed.await.err() }
     }
 
     pub fn notify(
