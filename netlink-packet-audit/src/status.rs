@@ -160,7 +160,10 @@ impl Parseable<[u8]> for StatusMessage {
 }
 
 impl Emitable for StatusMessage {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(
+        &self,
+        out: &mut netlink_packet_core::EmitWriter<'_>,
+    ) -> Result<(), EncodeError> {
         let raw = StatusMessageBuffer::from(self);
         out.extend_from_slice(raw.as_bytes());
         Ok(())

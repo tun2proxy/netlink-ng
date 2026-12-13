@@ -294,7 +294,10 @@ mod tests {
     struct Fake;
 
     impl Emitable for Fake {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            out: &mut netlink_packet_core::EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             out.extend_from_slice(b"abc");
             Ok(())
         }

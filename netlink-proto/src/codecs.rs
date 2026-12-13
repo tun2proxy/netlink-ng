@@ -155,7 +155,10 @@ mod tests {
     struct Fake;
 
     impl Emitable for Fake {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            out: &mut netlink_packet_core::EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             out.extend_from_slice(b"abc");
             Ok(())
         }
@@ -253,7 +256,10 @@ mod tests {
         struct Bad;
 
         impl Emitable for Bad {
-            fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+            fn emit_value(
+                &self,
+                out: &mut netlink_packet_core::EmitWriter<'_>,
+            ) -> Result<(), EncodeError> {
                 out.push(1);
                 Err(EncodeError::new(EncodeErrorKind::Bug, "bad message"))
             }
@@ -278,8 +284,11 @@ mod tests {
     struct OversizedNla(DefaultNla);
 
     impl Emitable for OversizedNla {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-            self.0.emit(out)
+        fn emit_value(
+            &self,
+            out: &mut netlink_packet_core::EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
+            self.0.emit_nested(out)
         }
     }
 

@@ -16,9 +16,7 @@
 use std::process;
 
 use netlink_packet_audit::{AuditMessage, AuditStatus, StatusMessage};
-use netlink_packet_core::{
-    Emitable, NLM_F_ACK, NLM_F_REQUEST, NetlinkBuffer, NetlinkMessage,
-};
+use netlink_packet_core::{Emitable, NLM_F_ACK, NLM_F_REQUEST, NetlinkMessage};
 
 use netlink_sys::{AsyncSocket, AsyncSocketExt, SocketAddr, TokioSocket};
 
@@ -49,11 +47,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // necessary. It is here to work around a netlink bug. See:
         // https://github.com/mozilla/libaudit-go/issues/24
         // https://github.com/linux-audit/audit-userspace/issues/78
-        {
-            let mut nl_buf = NetlinkBuffer::new(&mut buf[..n])?;
-            if n != nl_buf.length() as usize {
-                nl_buf.set_length(n as u32);
-            }
+        if n >= 4 && u32::from_ne_bytes(buf[0..4].try_into()?) != n as u32 {
+            buf[0..4].copy_from_slice(&(n as u32).to_ne_bytes());
         }
         let parsed = NetlinkMessage::<AuditMessage>::deserialize(&buf[..n])?;
         println!("<<< {:?}", parsed);
