@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(target_os = "linux")]
 use futures_util::stream::TryStreamExt;
-#[cfg(target_os = "linux")]
 use netlink_packet_route::{
     link::{LinkAttribute, LinkExtentMask},
     AddressFamily,
 };
-#[cfg(target_os = "linux")]
 use rtnetlink::{new_connection, Error, Handle};
 
-#[cfg(not(target_os = "linux"))]
-fn main() -> Result<(), &'static str> {
-    Err("this example requires Linux")
-}
+#[cfg(target_os = "freebsd")]
+fn main() -> () {}
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "freebsd"))]
 #[async_std::main]
 async fn main() -> Result<(), ()> {
     env_logger::init();
@@ -50,9 +45,8 @@ async fn main() -> Result<(), ()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn get_link_by_index(handle: Handle, index: u32) -> Result<(), Error> {
-    let mut links = handle.link().get().match_index(index).execute();
+    let mut links = handle.link().get().match_ifindex(index).execute();
     let msg = if let Some(msg) = links.try_next().await? {
         msg
     } else {
@@ -74,7 +68,6 @@ async fn get_link_by_index(handle: Handle, index: u32) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn get_link_by_name(
     handle: Handle,
     name: impl Into<String>,
@@ -91,9 +84,8 @@ async fn get_link_by_name(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn dump_links(handle: Handle) -> Result<(), Error> {
-    let mut links = handle.link().get().execute();
+    let mut links = handle.link().dump().execute();
     'outer: while let Some(msg) = links.try_next().await? {
         for nla in msg.attributes.into_iter() {
             if let LinkAttribute::IfName(name) = nla {
@@ -106,11 +98,11 @@ async fn dump_links(handle: Handle) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "freebsd"))]
 async fn dump_bridge_filter_info(handle: Handle) -> Result<(), Error> {
     let mut links = handle
         .link()
-        .get()
+        .dump()
         .set_filter_mask(AddressFamily::Bridge, vec![LinkExtentMask::Brvlan])
         .execute();
     'outer: while let Some(msg) = links.try_next().await? {

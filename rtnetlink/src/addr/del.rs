@@ -6,6 +6,8 @@ use netlink_packet_route::{address::AddressMessage, RouteNetlinkMessage};
 
 use crate::{try_nl, Error, Handle};
 
+#[derive(Debug, Clone)]
+#[must_use]
 pub struct AddressDelRequest {
     handle: Handle,
     message: AddressMessage,

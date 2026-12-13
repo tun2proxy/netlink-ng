@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(target_os = "linux")]
 use futures_util::stream::TryStreamExt;
-#[cfg(target_os = "linux")]
 use rtnetlink::{
     new_connection,
     packet_route::{
@@ -12,7 +10,6 @@ use rtnetlink::{
     Handle, LinkBridge, LinkBridgeVlan, LinkDummy, LinkUnspec,
 };
 
-#[cfg(target_os = "linux")]
 async fn create_bridge_and_get_index(handle: &Handle) -> Result<u32, String> {
     handle
         .link()
@@ -40,7 +37,6 @@ async fn create_bridge_and_get_index(handle: &Handle) -> Result<u32, String> {
     }
 }
 
-#[cfg(target_os = "linux")]
 async fn create_dummy_and_attach_to_bridge(
     handle: &Handle,
     bridge_index: u32,
@@ -53,7 +49,7 @@ async fn create_dummy_and_attach_to_bridge(
 
     handle
         .link()
-        .set(
+        .change(
             LinkUnspec::new_with_name("my-dummy0")
                 .controller(bridge_index)
                 .down()
@@ -74,7 +70,6 @@ async fn create_dummy_and_attach_to_bridge(
     }
 }
 
-#[cfg(target_os = "linux")]
 async fn set_bridge_vlan(
     handle: &Handle,
     bridge_index: u32,
@@ -86,6 +81,7 @@ async fn set_bridge_vlan(
         .vlan_range_end(30, BridgeVlanInfoFlags::empty())
         .build();
 
+    // Bridge VLAN configuration requires RTM_SETLINK.
     handle.link().set(message).execute().await?;
 
     let message = LinkBridgeVlan::new(bridge_index)
@@ -100,21 +96,20 @@ async fn set_bridge_vlan(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn dump_bridge_vlan(
     handle: &rtnetlink::Handle,
 ) -> Result<(), rtnetlink::Error> {
     let mut dump_link = handle
         .link()
-        .get()
+        .dump()
         .set_filter_mask(
             AddressFamily::Bridge,
             vec![LinkExtentMask::BrvlanCompressed],
         )
         .execute();
     while let Some(link_msg) = dump_link.try_next().await? {
-        // With set_filter_mask(), we cannot use match_name to filter due to
-        // linux kernel limitation.
+        // A request can match only one name. Keep one dump for both links and
+        // select the two interfaces here.
         let iface_name = if let Some(name) =
             link_msg.attributes.iter().find_map(|attr| match attr {
                 LinkAttribute::IfName(name)
@@ -137,7 +132,6 @@ async fn dump_bridge_vlan(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn del_bridge_vlan(
     handle: &Handle,
     bridge_index: u32,
@@ -149,7 +143,7 @@ async fn del_bridge_vlan(
         .vlan_range_end(30, BridgeVlanInfoFlags::empty())
         .build();
 
-    handle.link().del_with_message(message).execute().await?;
+    handle.link().del(message).execute().await?;
 
     let message = LinkBridgeVlan::new(bridge_index)
         .bridge_self()
@@ -158,24 +152,22 @@ async fn del_bridge_vlan(
         .vlan_range_end(60, BridgeVlanInfoFlags::empty())
         .build();
 
-    handle.link().del_with_message(message).execute().await?;
+    handle.link().del(message).execute().await?;
 
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 async fn cleanup(
     handle: &Handle,
     bridge_index: u32,
     port_index: u32,
 ) -> Result<(), rtnetlink::Error> {
-    handle.link().del(bridge_index).execute().await?;
-    handle.link().del(port_index).execute().await?;
+    handle.link().del_ifindex(bridge_index).execute().await?;
+    handle.link().del_ifindex(port_index).execute().await?;
 
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (connection, handle, _) = new_connection().unwrap();
@@ -202,9 +194,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     cleanup(&handle, bridge_index, port_index).await?;
 
     Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn main() -> Result<(), &'static str> {
-    Err("this example requires Linux")
 }

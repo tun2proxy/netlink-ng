@@ -30,22 +30,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkWwan> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkWwan>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkWwan;
 
 impl LinkWwan {
     /// Equal to `LinkMessageBuilder::<LinkWwan>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkWwan>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkWwan> {
     /// Create [LinkMessageBuilder] for wwan interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkWwan>::new_with_info_kind(InfoKind::Wwan)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoWwan) -> Self {
@@ -69,6 +70,6 @@ impl LinkMessageBuilder<LinkWwan> {
     /// `ip link add name NAME parentdev PARENTDEV type wwan linkid LINKID`.
     /// It specifies the parent device name of the wwan interface.
     pub fn parent_dev_name(self, parent: impl Into<String>) -> Self {
-        self.append_extra_attribute(LinkAttribute::ParentDevName(parent.into()))
+        self.append_attribute(LinkAttribute::ParentDevName(parent.into()))
     }
 }

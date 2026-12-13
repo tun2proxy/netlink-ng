@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(target_os = "linux")]
 use std::env;
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "freebsd"))]
 use rtnetlink::NetworkNamespace;
 
-#[cfg(not(target_os = "linux"))]
-fn main() -> Result<(), &'static str> {
-    Err("this example requires Linux")
-}
+#[cfg(target_os = "freebsd")]
+fn main() -> () {}
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "freebsd"))]
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
@@ -26,7 +23,6 @@ async fn main() -> Result<(), String> {
         .map_err(|e| format!("{e}"))
 }
 
-#[cfg(target_os = "linux")]
 fn usage() {
     eprintln!(
         "usage:

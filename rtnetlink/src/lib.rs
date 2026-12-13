@@ -2,6 +2,49 @@
 
 //! This crate provides methods to manipulate networking resources (links,
 //! addresses, arp tables, route tables) via the netlink protocol.
+//!
+//! # Upstream crate re-exports
+//!
+//! The [`packet_core`], [`packet_route`] and [`proto`] modules re-export the
+//! upstream crates whose types are part of this crate's public API. `rtnetlink
+//! 1.x` relies on the `1.x` semver releases of those crates; an upstream major
+//! release requires a matching `rtnetlink` major release.
+//!
+//! # Query requests
+//!
+//! Route queries use the explicit `dump()` and `lookup()` methods. The
+//! historical route-specific `get()` method has been removed.
+//! Link queries use [`LinkGetRequest`] for both dumps and exact lookups.
+//! Rule queries use [`RuleHandle::dump()`]; [`RuleHandle::get()`] remains as a
+//! compatibility alias for the same dump operation.
+//!
+//! # Dump filtering
+//!
+//! Route and address dump requests expose only selectors that the kernel can
+//! apply to dump requests. When `NETLINK_GET_STRICT_CHK` is enabled, the
+//! kernel applies these selectors and `execute()` performs no userspace
+//! post-filtering: every yielded message already matched the requested
+//! filters. Otherwise, the request emulates these selectors in userspace
+//! before yielding messages.
+//!
+//! With strict checking, the kernel supports route dump filtering only by
+//! address family, protocol, route type, routing table, and output interface.
+//! Scope, destination, source, and TOS are not supported as strict route dump
+//! filters and are therefore intentionally not exposed by
+//! [`RouteDumpRequest`]. Callers that need those criteria must filter the
+//! returned route messages themselves, preferably before converting them into
+//! another type. Callers using strict checking should not reapply
+//! kernel-supported `match_*()` filters to the results.
+//!
+//! Link name and interface-index selectors turn a request into an exact
+//! `RTM_GETLINK` lookup. Master and kind filters are sent to the kernel for
+//! link dumps and checked in userspace when combined with an exact lookup.
+//! Neighbour and rule dump requests have no userspace fallback; their
+//! `match_*` criteria are sent to the kernel, which applies them even when
+//! strict checking is disabled. Use
+//! `rtnetlink::new_connection_with_strict_check()` to enable kernel-side route
+//! and address filtering as well as strict request validation. Non-Tokio
+//! callers can use `rtnetlink::from_socket_with_strict_check()` instead.
 
 #![allow(clippy::module_inception)]
 
@@ -13,18 +56,19 @@ pub use netlink_proto::sys;
 mod addr;
 mod addrlabel;
 mod connection;
-pub mod constants;
+mod dump_filter;
 mod errors;
+mod flags;
 mod handle;
 mod link;
 mod macros;
 mod multicast;
 mod neighbour;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-mod ns;
+#[cfg(not(target_os = "freebsd"))]
+mod netns;
 mod route;
 mod rule;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(not(target_os = "freebsd"))]
 mod traffic_control;
 
 #[cfg(feature = "tokio_socket")]
@@ -37,51 +81,58 @@ pub use crate::connection::{
     target_os = "android"
 ))]
 pub use crate::link::LinkBridgeVlan;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub use crate::ns::{NetworkNamespace, NETNS_PATH, NONE_FS, SELF_NS_PATH};
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(not(target_os = "freebsd"))]
+pub use crate::netns::{
+    NetnsAssignNsidRequest, NetnsGetNsidRequest, NetnsHandle, NetworkNamespace,
+    NsidAssignment,
+};
+#[cfg(not(target_os = "freebsd"))]
 pub use crate::traffic_control::{
     QDiscDelRequest, QDiscGetRequest, QDiscHandle, QDiscNewRequest,
-    TrafficChainGetRequest, TrafficChainHandle, TrafficClassGetRequest,
-    TrafficClassHandle, TrafficFilterGetRequest, TrafficFilterHandle,
-    TrafficFilterNewRequest,
+    TcMessageBuilder, TcTarget, TrafficChainGetRequest, TrafficChainHandle,
+    TrafficClassGetRequest, TrafficClassHandle, TrafficFilterDelRequest,
+    TrafficFilterGetRequest, TrafficFilterHandle, TrafficFilterNewRequest,
 };
 pub use crate::{
     addr::{
-        AddressAddRequest, AddressDelRequest, AddressGetRequest, AddressHandle,
-        AddressMessageBuilder,
+        AddressDelRequest, AddressDumpRequest, AddressGetRequest,
+        AddressHandle, AddressLookupRequest, AddressMessageBuilder,
+        AddressNewRequest,
     },
     addrlabel::{
-        AddrLabelAddRequest, AddrLabelDelRequest, AddrLabelGetRequest,
-        AddrLabelHandle,
+        AddrLabelDelRequest, AddrLabelGetRequest, AddrLabelHandle,
+        AddrLabelMessageBuilder, AddrLabelNewRequest,
     },
     connection::{
-        from_socket, new_connection_with_socket,
-        new_multicast_connection_with_socket,
+        from_socket, from_socket_with_strict_check, new_connection_with_socket,
+        new_multicast_connection_with_socket, NetlinkMessageStream,
     },
     errors::Error,
     handle::Handle,
     link::{
-        AfstatsRequest, LinkAddRequest, LinkAmt, LinkAssignNsidHandle,
-        LinkBareudp, LinkBatAdv, LinkBond, LinkBondPort, LinkBridge,
-        LinkBridgePort, LinkCan, LinkDelPropRequest, LinkDelRequest, LinkDsa,
-        LinkDummy, LinkGeneve, LinkGetNsidHandle, LinkGetRequest, LinkGre,
-        LinkGre6, LinkGtp, LinkHandle, LinkHsr, LinkIfb, LinkIp6Tnl, LinkIpIp,
-        LinkIpVlan, LinkIpVtap, LinkIpoib, LinkMacSec, LinkMacVlan,
-        LinkMacVtap, LinkMessageBuilder, LinkNetdevsim, LinkNetkit, LinkNlmon,
-        LinkPfcp, LinkRmNet, LinkSetRequest, LinkSit, LinkTeam, LinkTun,
-        LinkUnspec, LinkVcan, LinkVeth, LinkVirtWifi, LinkVlan, LinkVrf,
-        LinkVti, LinkVti6, LinkVxcan, LinkVxlan, LinkWireguard, LinkWwan,
-        LinkXfrm, QosMapping,
+        AfstatsRequest, LinkAmt, LinkBareudp, LinkBatAdv, LinkBond,
+        LinkBondPort, LinkBridge, LinkBridgePort, LinkCan, LinkDelPropRequest,
+        LinkDelRequest, LinkDsa, LinkDummy, LinkGeneve, LinkGetRequest,
+        LinkGre, LinkGre6, LinkGtp, LinkHandle, LinkHsr, LinkIfb, LinkIp6Tnl,
+        LinkIpIp, LinkIpVlan, LinkIpVtap, LinkIpoib, LinkMacSec, LinkMacVlan,
+        LinkMacVtap, LinkMessageBuilder, LinkNetdevsim, LinkNetkit,
+        LinkNewPropRequest, LinkNewRequest, LinkNlmon, LinkPfcp, LinkRmNet,
+        LinkSetRequest, LinkSit, LinkTeam, LinkTun, LinkUnspec, LinkVcan,
+        LinkVeth, LinkVirtWifi, LinkVlan, LinkVrf, LinkVti, LinkVti6,
+        LinkVxcan, LinkVxlan, LinkWireguard, LinkWwan, LinkXfrm, QosMapping,
     },
     multicast::MulticastGroup,
     neighbour::{
-        NeighbourAddRequest, NeighbourDelRequest, NeighbourGetRequest,
-        NeighbourHandle,
+        NeighbourDelRequest, NeighbourDumpRequest, NeighbourGetRequest,
+        NeighbourHandle, NeighbourLookupRequest, NeighbourMessageBuilder,
+        NeighbourNewRequest,
     },
     route::{
-        IpVersion, RouteAddRequest, RouteDelRequest, RouteGetRequest,
-        RouteHandle, RouteMessageBuilder, RouteNextHopBuilder,
+        RouteDelRequest, RouteDumpRequest, RouteHandle, RouteLookupRequest,
+        RouteMessageBuilder, RouteNewRequest, RouteNextHopBuilder,
     },
-    rule::{RuleAddRequest, RuleDelRequest, RuleGetRequest, RuleHandle},
+    rule::{
+        RuleDelRequest, RuleDumpRequest, RuleGetRequest, RuleHandle,
+        RuleMessageBuilder, RuleNewRequest,
+    },
 };

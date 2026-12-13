@@ -4,22 +4,19 @@ use futures_util::stream::StreamExt;
 use netlink_packet_core::{
     NetlinkMessage, NetlinkPayload, NLM_F_ACK, NLM_F_REQUEST,
 };
-use netlink_packet_route::{
-    link::{LinkAttribute, LinkMessage, Prop},
-    RouteNetlinkMessage,
-};
+use netlink_packet_route::{link::LinkMessage, RouteNetlinkMessage};
 
 use crate::{Error, Handle};
 
+#[derive(Debug, Clone)]
+#[must_use]
 pub struct LinkDelPropRequest {
     handle: Handle,
     message: LinkMessage,
 }
 
 impl LinkDelPropRequest {
-    pub(crate) fn new(handle: Handle, index: u32) -> Self {
-        let mut message = LinkMessage::default();
-        message.header.index = index;
+    pub(crate) fn new(handle: Handle, message: LinkMessage) -> Self {
         LinkDelPropRequest { handle, message }
     }
 
@@ -46,17 +43,5 @@ impl LinkDelPropRequest {
     /// Return a mutable reference to the request
     pub fn message_mut(&mut self) -> &mut LinkMessage {
         &mut self.message
-    }
-
-    /// Remove alternative name to the link. This is equivalent to `ip link
-    /// property del altname ALT_IFNAME dev LINK`.
-    pub fn alt_ifname(mut self, alt_ifnames: &[&str]) -> Self {
-        let mut props = Vec::new();
-        for alt_ifname in alt_ifnames {
-            props.push(Prop::AltIfName(alt_ifname.to_string()));
-        }
-
-        self.message.attributes.push(LinkAttribute::PropList(props));
-        self
     }
 }

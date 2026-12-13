@@ -23,14 +23,15 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkXfrm> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkXfrm>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkXfrm;
 
 impl LinkXfrm {
     /// Equal to `LinkMessageBuilder::<LinkXfrm>::new().dev().if_id()`
     pub fn new(
-        name: &str,
+        name: impl Into<String>,
         base_iface_index: u32,
         if_id: u32,
     ) -> LinkMessageBuilder<Self> {
@@ -42,9 +43,9 @@ impl LinkXfrm {
 
 impl LinkMessageBuilder<LinkXfrm> {
     /// Create [LinkMessageBuilder] for XFRM
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkXfrm>::new_with_info_kind(InfoKind::Xfrm)
-            .name(name.to_string())
+            .name(name)
     }
 
     pub fn append_info_data(mut self, info: InfoXfrm) -> Self {

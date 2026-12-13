@@ -7,7 +7,7 @@ use crate::{
     LinkMessageBuilder, LinkUnspec,
 };
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 /// Represent netkit virtual interface.
 /// Netkit devices are used for container networking and BPF programs.
 ///
@@ -28,14 +28,15 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkNetkit> for more detail.
+/// Please check `LinkMessageBuilder::<LinkNetkit>` for more detail.
+#[non_exhaustive]
 pub struct LinkNetkit;
 
 impl LinkNetkit {
     /// Equal to `LinkMessageBuilder::<LinkNetkit>::new(name, peer, mode)`
     pub fn new(
-        name: &str,
-        peer: &str,
+        name: impl Into<String>,
+        peer: impl Into<String>,
         mode: NetkitMode,
     ) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkNetkit>::new(name, peer, mode)
@@ -44,18 +45,21 @@ impl LinkNetkit {
 
 impl LinkMessageBuilder<LinkNetkit> {
     /// Create [LinkMessageBuilder] for netkit
-    pub fn new(name: &str, peer: &str, mode: NetkitMode) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        peer: impl Into<String>,
+        mode: NetkitMode,
+    ) -> Self {
         LinkMessageBuilder::<LinkNetkit>::new_with_info_kind(InfoKind::Netkit)
-            .name(name.to_string())
+            .name(name)
             .mode(mode)
             .peer(peer)
     }
 
     /// Set the peer interface name
-    pub fn peer(self, peer: &str) -> Self {
-        let peer_msg = LinkMessageBuilder::<LinkUnspec>::new()
-            .name(peer.to_string())
-            .build();
+    pub fn peer(self, peer: impl Into<String>) -> Self {
+        let peer_msg =
+            LinkMessageBuilder::<LinkUnspec>::new().name(peer).build();
 
         self.append_info_data(InfoNetkit::Peer(peer_msg))
     }

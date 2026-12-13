@@ -15,7 +15,6 @@ use crate::{
 const IFACE_NAME: &str = "wg142"; // rand?
 
 #[test]
-#[cfg_attr(not(feature = "test_as_root"), ignore)]
 fn create_get_delete_wg() {
     let rt = Runtime::new().unwrap();
     let handle = rt.block_on(_create_wg());
@@ -28,12 +27,11 @@ fn create_get_delete_wg() {
         &msg,
         &LinkAttribute::LinkInfo(vec![LinkInfo::Kind(InfoKind::Wireguard)])
     ));
-    rt.block_on(_del_iface(&mut handle, msg.header.index))
+    rt.block_on(_del_ifindex(&mut handle, msg.header.index))
         .unwrap();
 }
 
 #[test]
-#[cfg_attr(not(feature = "test_as_root"), ignore)]
 fn create_get_delete_macvlan() {
     const MACVLAN_IFACE_NAME: &str = "mvlan1";
     const LOWER_DEVICE_IDX: u32 = 2;
@@ -81,12 +79,11 @@ fn create_get_delete_macvlan() {
         &LinkAttribute::Address(mac_address.to_vec())
     ));
 
-    rt.block_on(_del_iface(&mut handle, msg.unwrap().header.index))
+    rt.block_on(_del_ifindex(&mut handle, msg.unwrap().header.index))
         .unwrap();
 }
 
 #[test]
-#[cfg_attr(not(feature = "test_as_root"), ignore)]
 fn create_delete_vrf() {
     const VRF_IFACE_NAME: &str = "vrf2222";
     const VRF_TABLE: u32 = 2222;
@@ -109,7 +106,7 @@ fn create_delete_vrf() {
         ])
     ));
 
-    rt.block_on(_del_iface(&mut handle, msg.unwrap().header.index))
+    rt.block_on(_del_ifindex(&mut handle, msg.unwrap().header.index))
         .unwrap();
 }
 
@@ -137,8 +134,11 @@ async fn _get_iface(
     msg.ok_or(Error::RequestFailed)
 }
 
-async fn _del_iface(handle: &mut LinkHandle, index: u32) -> Result<(), Error> {
-    handle.del(index).execute().await
+async fn _del_ifindex(
+    handle: &mut LinkHandle,
+    index: u32,
+) -> Result<(), Error> {
+    handle.del_ifindex(index).execute().await
 }
 
 async fn _create_macvlan(
@@ -206,7 +206,7 @@ fn create_get_delete_netkit() {
     });
     assert!(has_netkit_kind);
 
-    rt.block_on(_del_iface(&mut handle, msg.header.index))
+    rt.block_on(_del_ifindex(&mut handle, msg.header.index))
         .unwrap();
 }
 

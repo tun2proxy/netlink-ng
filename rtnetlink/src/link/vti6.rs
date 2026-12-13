@@ -7,19 +7,20 @@ use crate::{
     LinkMessageBuilder,
 };
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkVti6;
 
 impl LinkVti6 {
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkVti6>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkVti6> {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkVti6>::new_with_info_kind(InfoKind::Vti6)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoVti) -> Self {

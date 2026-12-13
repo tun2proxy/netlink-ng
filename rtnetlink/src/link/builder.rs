@@ -5,7 +5,7 @@ use std::os::fd::RawFd;
 use crate::packet_route::{
     link::{
         InfoData, InfoKind, InfoPortData, InfoPortKind, LinkAttribute,
-        LinkFlags, LinkHeader, LinkInfo, LinkMessage,
+        LinkFlags, LinkHeader, LinkInfo, LinkMessage, Prop,
     },
     AddressFamily,
 };
@@ -35,25 +35,27 @@ use crate::packet_route::{
 ///         .map_err(|e| format!("{e}"))
 /// }
 /// ```
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkUnspec;
 
 impl LinkUnspec {
-    /// Equal to `LinkMessageBuilder::<LinkUnspec>::default().index()`
-    pub fn new_with_index(index: u32) -> LinkMessageBuilder<Self> {
-        LinkMessageBuilder::<LinkUnspec>::default().index(index)
+    /// Equal to `LinkMessageBuilder::<LinkUnspec>::default().ifindex()`
+    pub fn new_with_ifindex(ifindex: u32) -> LinkMessageBuilder<Self> {
+        LinkMessageBuilder::<LinkUnspec>::default().ifindex(ifindex)
     }
 
     /// Equal to `LinkMessageBuilder::<LinkUnspec>::default().name()`
-    pub fn new_with_name(name: &str) -> LinkMessageBuilder<Self> {
-        LinkMessageBuilder::<LinkUnspec>::default().name(name.to_string())
+    pub fn new_with_name(name: impl Into<String>) -> LinkMessageBuilder<Self> {
+        LinkMessageBuilder::<LinkUnspec>::default().name(name)
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 /// Helper struct for building [LinkMessage].
 /// The [LinkMessageBuilder] is designed for advanced user, wrapper
 /// structs/functions are created
+#[must_use]
 pub struct LinkMessageBuilder<T> {
     pub(crate) header: LinkHeader,
     pub(crate) info_kind: Option<InfoKind>,
@@ -90,7 +92,7 @@ impl<T: Default> LinkMessageBuilder<T> {
 }
 
 impl<T> LinkMessageBuilder<T> {
-    pub fn set_pre_build_info_data_func(
+    pub(crate) fn set_pre_build_info_data_func(
         &mut self,
         f: fn(&T, &mut Option<InfoData>),
     ) {
@@ -105,7 +107,7 @@ impl<T> LinkMessageBuilder<T> {
     }
 
     /// Append arbitrary [LinkAttribute]
-    pub fn append_extra_attribute(self, link_attr: LinkAttribute) -> Self {
+    pub fn append_attribute(self, link_attr: LinkAttribute) -> Self {
         let mut ret = self;
         ret.extra_attriutes.push(link_attr);
         ret
@@ -213,20 +215,20 @@ impl<T> LinkMessageBuilder<T> {
     }
 
     pub fn name(self, name: impl Into<String>) -> Self {
-        self.append_extra_attribute(LinkAttribute::IfName(name.into()))
+        self.append_attribute(LinkAttribute::IfName(name.into()))
     }
 
     /// Set the mtu of the link with the given index (equivalent to
     /// `ip link set DEV mtu MTU`)
     pub fn mtu(self, mtu: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::Mtu(mtu))
+        self.append_attribute(LinkAttribute::Mtu(mtu))
     }
 
-    /// Kernel index number of interface, used for querying, modifying or
-    /// deleting existing interface.
-    pub fn index(self, index: u32) -> Self {
+    /// Interface index, used for querying, modifying, or deleting an existing
+    /// interface.
+    pub fn ifindex(self, ifindex: u32) -> Self {
         let mut ret = self;
-        ret.header.index = index;
+        ret.header.index = ifindex;
         ret
     }
 
@@ -239,75 +241,75 @@ impl<T> LinkMessageBuilder<T> {
     /// Define the hardware address of the link when creating it (equivalent to
     /// `ip link add NAME address ADDRESS`)
     pub fn address(self, address: Vec<u8>) -> Self {
-        self.append_extra_attribute(LinkAttribute::Address(address))
+        self.append_attribute(LinkAttribute::Address(address))
     }
 
     /// Move this network device into the network namespace of the process with
     /// the given `pid`.
     pub fn setns_by_pid(self, pid: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::NetNsPid(pid))
+        self.append_attribute(LinkAttribute::NetNsPid(pid))
     }
 
     /// Move this network device into the network namespace corresponding to the
     /// given file descriptor.
     pub fn setns_by_fd(self, fd: RawFd) -> Self {
-        self.append_extra_attribute(LinkAttribute::NetNsFd(fd))
+        self.append_attribute(LinkAttribute::NetNsFd(fd))
     }
 
     /// The physical device to act operate on. (e.g. the parent interface of
     /// VLAN/VxLAN)
-    pub fn link(self, index: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::Link(index))
+    pub fn link(self, ifindex: u32) -> Self {
+        self.append_attribute(LinkAttribute::Link(ifindex))
     }
 
     /// Define controller interface index (similar to
     /// ip link set NAME master CONTROLLER_NAME)
     pub fn controller(self, ctrl_index: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::Controller(ctrl_index))
+        self.append_attribute(LinkAttribute::Controller(ctrl_index))
     }
 
     /// Detach the link from its _controller_. This is equivalent to `ip link
     /// set LINK nomaster`. To succeed, the link that is being detached must be
     /// UP.
     pub fn nocontroller(self) -> Self {
-        self.append_extra_attribute(LinkAttribute::Controller(0))
+        self.append_attribute(LinkAttribute::Controller(0))
     }
 
     /// Set the tx queue length (equivalent to `ip link set DEV txqueuelen
     /// QLEN`)
     pub fn txqueuelen(self, len: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::TxQueueLen(len))
+        self.append_attribute(LinkAttribute::TxQueueLen(len))
     }
 
     /// Set the broadcast address (equivalent to `ip link set DEV broadcast
     /// LLADDR`)
     pub fn broadcast(self, addr: Vec<u8>) -> Self {
-        self.append_extra_attribute(LinkAttribute::Broadcast(addr))
+        self.append_attribute(LinkAttribute::Broadcast(addr))
     }
 
     /// Set the device group (equivalent to `ip link set DEV group GROUP`)
     pub fn link_group(self, group: u32) -> Self {
-        self.append_extra_attribute(LinkAttribute::Group(group))
+        self.append_attribute(LinkAttribute::Group(group))
     }
 
     /// Set protodown state (equivalent to `ip link set DEV protodown on/off`)
     pub fn protodown(self, on: bool) -> Self {
-        self.append_extra_attribute(LinkAttribute::ProtoDown(on))
+        self.append_attribute(LinkAttribute::ProtoDown(on))
     }
 
     /// Set carrier state (equivalent to `ip link set DEV carrier on/off`)
     pub fn carrier(self, on: bool) -> Self {
-        self.append_extra_attribute(LinkAttribute::Carrier(on))
+        self.append_attribute(LinkAttribute::Carrier(on))
     }
 
     /// Set the operational state (equivalent to `ip link set DEV state STATE`)
     pub fn operstate(self, state: u8) -> Self {
-        self.append_extra_attribute(LinkAttribute::OperState(state.into()))
+        self.append_attribute(LinkAttribute::OperState(state.into()))
     }
 
     /// Set the interface alias (equivalent to `ip link set DEV alias NAME`)
     pub fn alias(self, name: impl Into<String>) -> Self {
-        self.append_extra_attribute(LinkAttribute::IfAlias(name.into()))
+        self.append_attribute(LinkAttribute::IfAlias(name.into()))
     }
 
     pub fn set_port_kind(self, port_kind: InfoPortKind) -> Self {
@@ -317,11 +319,30 @@ impl<T> LinkMessageBuilder<T> {
     }
 
     /// Include port settings.
-    /// The [LinkBondPort] and [LinkBridgePort] are the helper
+    /// The [`LinkBondPort`](crate::LinkBondPort) and
+    /// [`LinkBridgePort`](crate::LinkBridgePort) are the helpers
     pub fn set_port_data(self, port_data: InfoPortData) -> Self {
         let mut ret = self;
         ret.port_data = Some(port_data);
         ret
+    }
+
+    /// Set the alternative names of the link.
+    ///
+    /// This is used by `RTM_NEWLINKPROP` and `RTM_DELLINKPROP`, equivalent to
+    /// `ip link property add altname ALT_IFNAME dev LINK` and
+    /// `ip link property del altname ALT_IFNAME dev LINK`. Both owned and
+    /// borrowed strings are accepted, including a borrowed iterator of
+    /// strings.
+    pub fn alt_ifname(
+        self,
+        alt_ifnames: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
+        let props = alt_ifnames
+            .into_iter()
+            .map(|alt_ifname| Prop::AltIfName(alt_ifname.as_ref().to_string()))
+            .collect();
+        self.append_attribute(LinkAttribute::PropList(props))
     }
 
     pub fn build(self) -> LinkMessage {
@@ -364,5 +385,28 @@ impl<T> LinkMessageBuilder<T> {
 impl LinkMessageBuilder<LinkUnspec> {
     pub fn new() -> Self {
         Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alt_ifname_accepts_borrowed_strings() {
+        let alt_ifnames = vec!["alt0", "alt1"];
+
+        let message = LinkUnspec::new_with_ifindex(7)
+            .alt_ifname(&alt_ifnames)
+            .build();
+
+        assert_eq!(message.header.index, 7);
+        assert_eq!(
+            message.attributes,
+            vec![LinkAttribute::PropList(vec![
+                Prop::AltIfName("alt0".to_string()),
+                Prop::AltIfName("alt1".to_string()),
+            ])]
+        );
     }
 }

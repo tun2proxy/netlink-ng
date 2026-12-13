@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(target_os = "linux")]
 use std::env;
 
-#[cfg(target_os = "linux")]
-use rtnetlink::new_connection;
+use rtnetlink::{new_connection, TcMessageBuilder};
 
-#[cfg(not(target_os = "linux"))]
-fn main() -> Result<(), &'static str> {
-    Err("this example requires Linux")
-}
+#[cfg(target_os = "freebsd")]
+fn main() -> () {}
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "freebsd"))]
 #[tokio::main]
 async fn main() -> Result<(), ()> {
     env_logger::init();
@@ -29,14 +25,14 @@ async fn main() -> Result<(), ()> {
     let (connection, handle, _) = new_connection().unwrap();
     tokio::spawn(connection);
 
-    if let Err(e) = handle.qdisc().add(index as i32).ingress().execute().await {
+    let message = TcMessageBuilder::with_dev(index).ingress_qdisc().build();
+    if let Err(e) = handle.qdisc().add(message).execute().await {
         eprintln!("{e}");
     }
 
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn usage() {
     eprintln!(
         "usage:

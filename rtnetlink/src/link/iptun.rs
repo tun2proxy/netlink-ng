@@ -34,22 +34,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkIpIp> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkIpIp>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkIpIp;
 
 impl LinkIpIp {
     /// Equal to `LinkMessageBuilder::<LinkIpIp>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkIpIp>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkIpIp> {
     /// Create [LinkMessageBuilder] for IPIP
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkIpIp>::new_with_info_kind(InfoKind::IpIp)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoIpTunnel) -> Self {

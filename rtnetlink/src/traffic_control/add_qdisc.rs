@@ -4,14 +4,12 @@ use futures_util::stream::StreamExt;
 
 use crate::{
     packet_core::{NetlinkMessage, NLM_F_ACK, NLM_F_REQUEST},
-    packet_route::{
-        tc::{TcAttribute, TcHandle, TcMessage},
-        RouteNetlinkMessage,
-    },
+    packet_route::{tc::TcMessage, RouteNetlinkMessage},
     try_nl, Error, Handle,
 };
 
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct QDiscNewRequest {
     handle: Handle,
     message: TcMessage,
@@ -23,8 +21,24 @@ impl QDiscNewRequest {
         Self {
             handle,
             message,
-            flags: NLM_F_REQUEST | flags,
+            flags: NLM_F_REQUEST | NLM_F_ACK | flags,
         }
+    }
+
+    /// Override the netlink header flags for this request.
+    ///
+    /// This replaces the default flags and any operation flags selected by
+    /// the [`QDiscHandle`](crate::QDiscHandle) method that created this
+    /// request.
+    pub fn set_flags(self, flags: u16) -> Self {
+        let mut ret = self;
+        ret.flags = flags;
+        ret
+    }
+
+    /// Return a mutable reference to the request message.
+    pub fn message_mut(&mut self) -> &mut TcMessage {
+        &mut self.message
     }
 
     /// Execute the request
@@ -38,41 +52,13 @@ impl QDiscNewRequest {
         let mut req = NetlinkMessage::from(
             RouteNetlinkMessage::NewQueueDiscipline(message),
         );
-        req.header.flags = NLM_F_ACK | flags;
+        req.header.flags = flags;
 
         let mut response = handle.request(req)?;
         while let Some(message) = response.next().await {
             try_nl!(message);
         }
         Ok(())
-    }
-
-    /// Set handle,
-    pub fn handle(mut self, major: u16, minor: u16) -> Self {
-        self.message.header.handle = TcHandle::new(major, minor);
-        self
-    }
-
-    /// Set parent to root.
-    pub fn root(mut self) -> Self {
-        self.message.header.parent = TcHandle::ROOT;
-        self
-    }
-
-    /// Set parent
-    pub fn parent(mut self, parent: u32) -> Self {
-        self.message.header.parent = parent.into();
-        self
-    }
-
-    /// New a ingress qdisc
-    pub fn ingress(mut self) -> Self {
-        self.message.header.parent = TcHandle::INGRESS;
-        self.message.header.handle = TcHandle::from(0xffff0000);
-        self.message
-            .attributes
-            .push(TcAttribute::Kind("ingress".to_string()));
-        self
     }
 }
 
@@ -86,9 +72,14 @@ mod test {
 
     use super::*;
     use crate::{
+        netns::{NETNS_PATH, SELF_NS_PATH},
         new_connection,
-        packet_route::{link::LinkMessage, AddressFamily},
-        LinkDummy, NetworkNamespace, NETNS_PATH, SELF_NS_PATH,
+        packet_route::{
+            link::LinkMessage,
+            tc::{TcAttribute, TcHandle},
+            AddressFamily,
+        },
+        LinkDummy, NetworkNamespace, TcMessageBuilder,
     };
 
     const TEST_NS: &str = "netlink_test_qdisc_ns";
@@ -160,18 +151,15 @@ mod test {
 
     async fn test_async_new_qdisc() {
         let (handle, test_link, _netns) = setup_env().await;
-        handle
-            .qdisc()
-            .add(test_link.header.index as i32)
-            .ingress()
-            .execute()
-            .await
-            .unwrap();
+        let message = TcMessageBuilder::with_dev(test_link.header.index)
+            .ingress_qdisc()
+            .build();
+        handle.qdisc().add(message).execute().await.unwrap();
         let mut qdiscs_iter = handle
             .qdisc()
             .get()
-            .index(test_link.header.index as i32)
-            .ingress()
+            .dev(test_link.header.index)
+            .parent_ingress()
             .execute();
 
         let mut found = false;
@@ -198,7 +186,6 @@ mod test {
     }
 
     #[test]
-    #[cfg_attr(not(feature = "test_as_root"), ignore)]
     fn test_new_qdisc() {
         Runtime::new().unwrap().block_on(test_async_new_qdisc());
     }

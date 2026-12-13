@@ -3,13 +3,17 @@
 mod add;
 mod builder;
 mod del;
-mod get;
+mod dump;
 mod handle;
+mod lookup;
+mod nexthop;
+mod oif;
 
 pub use self::{
-    add::RouteAddRequest,
+    add::RouteNewRequest,
     builder::{RouteMessageBuilder, RouteNextHopBuilder},
     del::RouteDelRequest,
-    get::{IpVersion, RouteGetRequest},
+    dump::RouteDumpRequest,
     handle::RouteHandle,
+    lookup::RouteLookupRequest,
 };

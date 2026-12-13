@@ -8,13 +8,14 @@ use crate::{
     LinkMessageBuilder,
 };
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkBridgePort;
 
 impl LinkBridgePort {
     pub fn new(port_index: u32) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkBridgePort>::default()
-            .index(port_index)
+            .ifindex(port_index)
             .set_port_kind(InfoPortKind::Bridge)
     }
 }

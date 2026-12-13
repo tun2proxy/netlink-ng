@@ -39,15 +39,15 @@ const SIT_ISATAP: u16 = 0x0001;
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkSit> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkSit>` for more detail.
+#[derive(Clone, Default, Debug)]
 pub struct LinkSit {
     flags: u16,
 }
 
 impl LinkSit {
     /// Equal to `LinkMessageBuilder::<LinkSit>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkSit>::new(name)
     }
 
@@ -72,10 +72,10 @@ impl LinkSit {
 
 impl LinkMessageBuilder<LinkSit> {
     /// Create [LinkMessageBuilder] for SIT
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         let mut builder =
             LinkMessageBuilder::<LinkSit>::new_with_info_kind(InfoKind::SitTun)
-                .name(name.to_string());
+                .name(name);
         builder
             .set_pre_build_info_data_func(LinkSit::pre_build_info_data_process);
         builder

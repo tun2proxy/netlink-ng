@@ -11,13 +11,14 @@ use crate::{
     LinkMessageBuilder,
 };
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkBridgeVlan;
 
 impl LinkBridgeVlan {
     pub fn new(port_index: u32) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkBridgeVlan>::default()
-            .index(port_index)
+            .ifindex(port_index)
             .interface_family(AddressFamily::Bridge)
     }
 }
@@ -34,7 +35,7 @@ impl LinkMessageBuilder<LinkBridgeVlan> {
             }
         }
 
-        ret.append_extra_attribute(LinkAttribute::AfSpecBridge(vec![spec]))
+        ret.append_attribute(LinkAttribute::AfSpecBridge(vec![spec]))
     }
 
     pub fn vlan(self, vid: u16, flags: BridgeVlanInfoFlags) -> Self {

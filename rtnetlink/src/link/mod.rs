@@ -33,7 +33,6 @@ mod mac_vtap;
 mod macsec;
 mod netdevsim;
 mod netkit;
-mod netns;
 mod nlmon;
 mod pfcp;
 mod property_add;
@@ -57,7 +56,7 @@ mod wwan;
 mod xfrm;
 
 pub use self::{
-    add::LinkAddRequest,
+    add::LinkNewRequest,
     afstats::AfstatsRequest,
     amt::LinkAmt,
     bareudp::LinkBareudp,
@@ -88,7 +87,6 @@ pub use self::{
     macsec::LinkMacSec,
     netdevsim::LinkNetdevsim,
     netkit::LinkNetkit,
-    netns::{LinkAssignNsidHandle, LinkGetNsidHandle},
     nlmon::LinkNlmon,
     pfcp::LinkPfcp,
     property_add::LinkNewPropRequest,
@@ -112,7 +110,7 @@ pub use self::{
     xfrm::LinkXfrm,
 };
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod test;
 
 #[cfg(any(

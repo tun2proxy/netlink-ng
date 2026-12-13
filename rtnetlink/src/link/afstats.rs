@@ -13,6 +13,8 @@ use netlink_packet_route::{
 
 use crate::{try_rtnl, Error, Handle};
 
+#[derive(Debug, Clone)]
+#[must_use]
 pub struct AfstatsRequest {
     handle: Handle,
     message: StatsMessage,
@@ -25,14 +27,21 @@ impl AfstatsRequest {
         AfstatsRequest { handle, message }
     }
 
-    /// Filter by link index
-    pub fn match_index(mut self, index: u32) -> Self {
-        self.message.header.ifindex = index;
+    /// Return a mutable reference to the request message.
+    pub fn message_mut(&mut self) -> &mut StatsMessage {
+        &mut self.message
+    }
+
+    /// Filter by interface index.
+    pub fn match_ifindex(mut self, ifindex: u32) -> Self {
+        self.message.header.ifindex = ifindex;
         self
     }
 
     /// Execute the request and return a stream of stats messages
-    pub fn execute(self) -> impl Stream<Item = Result<StatsMessage, Error>> {
+    pub fn execute(
+        self,
+    ) -> impl Stream<Item = Result<StatsMessage, Error>> + Send {
         let AfstatsRequest {
             mut handle,
             message,

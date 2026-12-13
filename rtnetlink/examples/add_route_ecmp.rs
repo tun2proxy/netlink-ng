@@ -68,20 +68,18 @@ async fn add_route_ecmp(
     weight2: u8,
     handle: Handle,
 ) -> Result<(), Error> {
-    let route = RouteMessageBuilder::<Ipv4Addr>::new()
+    let route = RouteMessageBuilder::<Ipv4Addr>::new_static()
         .destination_prefix(dst.ip(), dst.prefix())
         .multipath(vec![
             RouteNextHopBuilder::new_ipv4()
                 .interface(iface_index)
                 .weight(weight1)
                 .via(via1.into())
-                .unwrap()
                 .build(),
             RouteNextHopBuilder::new_ipv4()
                 .interface(iface_index)
                 .weight(weight2)
                 .via(via2.into())
-                .unwrap()
                 .build(),
         ])
         .build();

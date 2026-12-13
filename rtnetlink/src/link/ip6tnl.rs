@@ -40,8 +40,8 @@ const IP6_FLOWINFO_FLOWLABEL_MASK: u32 = 0x000fffff;
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkIp6Tnl> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkIp6Tnl>` for more detail.
+#[derive(Clone, Default, Debug)]
 pub struct LinkIp6Tnl {
     flags: Option<Ip6TunnelFlags>,
     flowinfo: Option<u32>,
@@ -49,7 +49,7 @@ pub struct LinkIp6Tnl {
 
 impl LinkIp6Tnl {
     /// Equal to `LinkMessageBuilder::<LinkIp6Tnl>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkIp6Tnl>::new(name)
     }
 
@@ -85,11 +85,11 @@ impl LinkIp6Tnl {
 
 impl LinkMessageBuilder<LinkIp6Tnl> {
     /// Create [LinkMessageBuilder] for IP6TNL
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         let mut builder = LinkMessageBuilder::<LinkIp6Tnl>::new_with_info_kind(
             InfoKind::Ip6Tnl,
         )
-        .name(name.to_string());
+        .name(name);
         builder.set_pre_build_info_data_func(
             LinkIp6Tnl::pre_build_info_data_process,
         );

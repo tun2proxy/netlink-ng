@@ -32,22 +32,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkRmNet> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkRmNet>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkRmNet;
 
 impl LinkRmNet {
     /// Equal to `LinkMessageBuilder::<LinkRmNet>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkRmNet>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkRmNet> {
     /// Create [LinkMessageBuilder] for rmnet interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkRmNet>::new_with_info_kind(InfoKind::RmNet)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoRmNet) -> Self {
@@ -78,6 +79,6 @@ impl LinkMessageBuilder<LinkRmNet> {
     /// `ip link add name NAME link DEVICE type rmnet mux_id MUXID`.
     /// It specifies the parent device name of the rmnet interface.
     pub fn parent_dev_name(self, parent: impl Into<String>) -> Self {
-        self.append_extra_attribute(LinkAttribute::ParentDevName(parent.into()))
+        self.append_attribute(LinkAttribute::ParentDevName(parent.into()))
     }
 }

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 
 mod add;
+mod builder;
 mod del;
-mod get;
+mod dump;
 mod handle;
+mod lookup;
 
 pub use self::{
-    add::NeighbourAddRequest, del::NeighbourDelRequest,
-    get::NeighbourGetRequest, handle::NeighbourHandle,
+    add::NeighbourNewRequest, builder::NeighbourMessageBuilder,
+    del::NeighbourDelRequest, dump::NeighbourDumpRequest,
+    handle::NeighbourHandle, lookup::NeighbourLookupRequest,
 };
+
+/// Historical name for the neighbour dump request.
+pub type NeighbourGetRequest = NeighbourDumpRequest;

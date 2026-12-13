@@ -29,22 +29,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkVlan> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkVlan>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkVxlan;
 
 impl LinkVxlan {
     /// Wrapper of `LinkMessageBuilder::<LinkVxlan>::new().id()`
-    pub fn new(name: &str, vni: u32) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>, vni: u32) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkVxlan>::new(name).id(vni)
     }
 }
 
 impl LinkMessageBuilder<LinkVxlan> {
     /// Create [LinkMessageBuilder] for VLAN
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkVxlan>::new_with_info_kind(InfoKind::Vxlan)
-            .name(name.to_string())
+            .name(name)
     }
 
     pub fn append_info_data(self, info: InfoVxlan) -> Self {
@@ -71,8 +72,8 @@ impl LinkMessageBuilder<LinkVxlan> {
     /// But instead of specifing a link name (`LINK`), we specify a link index.
     /// Please be aware the `LinkMessageBuilder::link()` will not works for
     /// VxLAN.
-    pub fn dev(self, index: u32) -> Self {
-        self.append_info_data(InfoVxlan::Link(index))
+    pub fn dev(self, ifindex: u32) -> Self {
+        self.append_info_data(InfoVxlan::Link(ifindex))
     }
 
     /// Adds the `dstport` attribute to the VXLAN

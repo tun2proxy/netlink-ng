@@ -10,9 +10,23 @@ use crate::{
 /// A quality-of-service mapping between the internal priority `from` to the
 /// external vlan priority `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QosMapping {
     pub from: u32,
     pub to: u32,
+}
+
+impl QosMapping {
+    /// Create a new QoS mapping.
+    pub fn new(from: u32, to: u32) -> Self {
+        Self { from, to }
+    }
+}
+
+impl From<(u32, u32)> for QosMapping {
+    fn from((from, to): (u32, u32)) -> Self {
+        Self::new(from, to)
+    }
 }
 
 impl From<QosMapping> for VlanQosMapping {
@@ -43,14 +57,15 @@ impl From<QosMapping> for VlanQosMapping {
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkVlan> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkVlan>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkVlan;
 
 impl LinkVlan {
     /// Wrapper of `LinkMessageBuilder::<LinkVlan>::new().id().dev()`
     pub fn new(
-        name: &str,
+        name: impl Into<String>,
         base_iface_index: u32,
         vlan_id: u16,
     ) -> LinkMessageBuilder<Self> {
@@ -62,9 +77,9 @@ impl LinkVlan {
 
 impl LinkMessageBuilder<LinkVlan> {
     /// Create [LinkMessageBuilder] for VLAN
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkVlan>::new_with_info_kind(InfoKind::Vlan)
-            .name(name.to_string())
+            .name(name)
     }
 
     pub fn append_info_data(mut self, info: InfoVlan) -> Self {

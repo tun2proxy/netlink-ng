@@ -1,27 +1,35 @@
 // SPDX-License-Identifier: MIT
 
 use futures_util::stream::StreamExt;
-use netlink_packet_core::{
-    NetlinkMessage, NetlinkPayload, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE,
-    NLM_F_EXCL, NLM_F_REQUEST,
-};
-use netlink_packet_route::{
-    link::{LinkAttribute, LinkMessage, Prop},
-    RouteNetlinkMessage,
-};
+use netlink_packet_core::{NetlinkMessage, NetlinkPayload, NLM_F_APPEND};
+use netlink_packet_route::{link::LinkMessage, RouteNetlinkMessage};
 
-use crate::{Error, Handle};
+use crate::{flags::DEFAULT_NEW_FLAGS, Error, Handle};
 
+#[derive(Debug, Clone)]
+#[must_use]
 pub struct LinkNewPropRequest {
     handle: Handle,
     message: LinkMessage,
+    flags: u16,
 }
 
 impl LinkNewPropRequest {
-    pub(crate) fn new(handle: Handle, index: u32) -> Self {
-        let mut message = LinkMessage::default();
-        message.header.index = index;
-        LinkNewPropRequest { handle, message }
+    pub(crate) fn new(handle: Handle, message: LinkMessage) -> Self {
+        LinkNewPropRequest {
+            handle,
+            message,
+            flags: DEFAULT_NEW_FLAGS | NLM_F_APPEND,
+        }
+    }
+
+    /// Override the netlink header flags for this request.
+    ///
+    /// This replaces the default flags.
+    pub fn set_flags(self, flags: u16) -> Self {
+        let mut ret = self;
+        ret.flags = flags;
+        ret
     }
 
     /// Execute the request
@@ -29,14 +37,11 @@ impl LinkNewPropRequest {
         let LinkNewPropRequest {
             mut handle,
             message,
+            flags,
         } = self;
         let mut req =
             NetlinkMessage::from(RouteNetlinkMessage::NewLinkProp(message));
-        req.header.flags = NLM_F_REQUEST
-            | NLM_F_ACK
-            | NLM_F_EXCL
-            | NLM_F_CREATE
-            | NLM_F_APPEND;
+        req.header.flags = flags;
 
         let mut response = handle.request(req)?;
         while let Some(message) = response.next().await {
@@ -51,17 +56,5 @@ impl LinkNewPropRequest {
     /// Return a mutable reference to the request
     pub fn message_mut(&mut self) -> &mut LinkMessage {
         &mut self.message
-    }
-
-    /// Add alternative name to the link. This is equivalent to `ip link
-    /// property add altname ALT_IFNAME dev LINK`.
-    pub fn alt_ifname(mut self, alt_ifnames: &[&str]) -> Self {
-        let mut props = Vec::new();
-        for alt_ifname in alt_ifnames {
-            props.push(Prop::AltIfName(alt_ifname.to_string()));
-        }
-
-        self.message.attributes.push(LinkAttribute::PropList(props));
-        self
     }
 }

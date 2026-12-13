@@ -28,22 +28,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkGeneve> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkGeneve>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkGeneve;
 
 impl LinkGeneve {
     /// Wrapper of `LinkMessageBuilder::<LinkGeneve>::new().id()`
-    pub fn new(name: &str, vni: u32) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>, vni: u32) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkGeneve>::new(name).id(vni)
     }
 }
 
 impl LinkMessageBuilder<LinkGeneve> {
     /// Create [LinkMessageBuilder] for GENEVE
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkGeneve>::new_with_info_kind(InfoKind::Geneve)
-            .name(name.to_string())
+            .name(name)
     }
 
     pub fn append_info_data(self, info: InfoGeneve) -> Self {

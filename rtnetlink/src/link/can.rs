@@ -31,22 +31,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkCan> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkCan>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkCan;
 
 impl LinkCan {
     /// Equal to `LinkMessageBuilder::<LinkCan>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkCan>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkCan> {
     /// Create [LinkMessageBuilder] for CAN interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkCan>::new_with_info_kind(InfoKind::Can)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoCan) -> Self {
@@ -68,8 +69,8 @@ impl LinkMessageBuilder<LinkCan> {
         self.append_info_data(InfoCan::BitTiming(timing))
     }
 
-    /// Set the CAN bitrate (a shorthand for setting just the bitrate in
-    /// [bit_timing]).
+    /// Set the CAN bitrate (a shorthand for setting just the bitrate with
+    /// [`bit_timing()`](Self::bit_timing)).
     ///
     /// This is equivalent to `ip link add ... type can bitrate BITRATE`.
     pub fn bitrate(self, bitrate: u32) -> Self {

@@ -1,79 +1,50 @@
 // SPDX-License-Identifier: MIT
 
-use std::net::IpAddr;
-
 use futures_util::stream::StreamExt;
-use netlink_packet_core::{
-    NetlinkMessage, NLM_F_ACK, NLM_F_CREATE, NLM_F_EXCL, NLM_F_REQUEST,
-};
-use netlink_packet_route::{
-    addrlabel::{AddrLabelAttribute, AddrLabelMessage},
-    AddressFamily, RouteNetlinkMessage,
-};
+use netlink_packet_core::NetlinkMessage;
+use netlink_packet_route::{addrlabel::AddrLabelMessage, RouteNetlinkMessage};
 
-use crate::{try_nl, Error, Handle};
+use crate::{flags::DEFAULT_NEW_FLAGS, try_nl, Error, Handle};
 
-/// A request to create a new address label. This is equivalent to the
-/// `ip addrlabel add` command.
+/// A request using `RTM_NEWADDRLABEL`.
+///
+/// This is equivalent to the `ip addrlabel add` command.
 #[derive(Debug, Clone)]
-pub struct AddrLabelAddRequest {
+#[must_use]
+pub struct AddrLabelNewRequest {
     handle: Handle,
     message: AddrLabelMessage,
+    flags: u16,
 }
 
-impl AddrLabelAddRequest {
-    pub(crate) fn new(handle: Handle) -> Self {
-        let mut message = AddrLabelMessage::default();
-        // Kernel only registers `RTM_NEWADDRLABEL` handler for the IPv6
-        // address family, hence default to IPv6 like iproute2 does.
-        message.header.family = AddressFamily::Inet6;
-        AddrLabelAddRequest { handle, message }
+impl AddrLabelNewRequest {
+    pub(crate) fn new(handle: Handle, message: AddrLabelMessage) -> Self {
+        AddrLabelNewRequest {
+            handle,
+            message,
+            flags: DEFAULT_NEW_FLAGS,
+        }
     }
 
-    /// Sets the address family of the address label.
-    pub fn family(mut self, family: AddressFamily) -> Self {
-        self.message.header.family = family;
-        self
-    }
-
-    /// Sets the address of the address label.
-    pub fn address(mut self, address: IpAddr) -> Self {
-        self.message
-            .attributes
-            .push(AddrLabelAttribute::Address(address));
-        self
-    }
-
-    /// Sets the prefix length of the address label.
-    pub fn prefix_len(mut self, prefix_len: u8) -> Self {
-        self.message.header.prefix_len = prefix_len;
-        self
-    }
-
-    /// Sets the interface index of the address label.
-    pub fn index(mut self, index: u32) -> Self {
-        self.message.header.index = index;
-        self
-    }
-
-    /// Sets the label of the address label.
-    pub fn label(mut self, label: u32) -> Self {
-        self.message
-            .attributes
-            .push(AddrLabelAttribute::Label(label));
-        self
+    /// Override the netlink header flags for this request.
+    ///
+    /// This replaces the default flags.
+    pub fn set_flags(self, flags: u16) -> Self {
+        let mut ret = self;
+        ret.flags = flags;
+        ret
     }
 
     /// Execute the request.
     pub async fn execute(self) -> Result<(), Error> {
-        let AddrLabelAddRequest {
+        let AddrLabelNewRequest {
             mut handle,
             message,
+            flags,
         } = self;
         let mut req =
             NetlinkMessage::from(RouteNetlinkMessage::NewAddrLabel(message));
-        req.header.flags =
-            NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+        req.header.flags = flags;
 
         let mut response = handle.request(req)?;
         while let Some(message) = response.next().await {

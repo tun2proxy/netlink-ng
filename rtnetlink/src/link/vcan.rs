@@ -19,20 +19,21 @@ use crate::{link::LinkMessageBuilder, packet_route::link::InfoKind};
 ///         .map_err(|e| format!("{e}"))
 /// }
 /// ```
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkVcan;
 
 impl LinkVcan {
     /// Equal to `LinkMessageBuilder::<LinkVcan>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkVcan>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkVcan> {
     /// Create [LinkMessageBuilder] for vcan interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkVcan>::new_with_info_kind(InfoKind::Vcan)
-            .name(name.to_string())
+            .name(name)
     }
 }

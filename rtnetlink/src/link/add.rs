@@ -1,53 +1,48 @@
 // SPDX-License-Identifier: MIT
 
 use futures_util::stream::StreamExt;
-use netlink_packet_core::{
-    NetlinkMessage, NLM_F_ACK, NLM_F_CREATE, NLM_F_EXCL, NLM_F_REPLACE,
-    NLM_F_REQUEST,
-};
+use netlink_packet_core::NetlinkMessage;
 use netlink_packet_route::{link::LinkMessage, RouteNetlinkMessage};
 
-use crate::{try_nl, Error, Handle};
+use crate::{flags::DEFAULT_NEW_FLAGS, try_nl, Error, Handle};
 
-/// A request to create a new link. This is equivalent to the `ip link add`
-/// commands.
+/// A request using `RTM_NEWLINK`.
 ///
-/// A few methods for common actions (creating a veth pair, creating a vlan
-/// interface, etc.) are provided, but custom requests can be made using the
-/// [`message_mut()`](#method.message_mut) accessor.
-pub struct LinkAddRequest {
+/// `LinkHandle::add()` creates a new link, while `LinkHandle::change()` and
+/// `LinkHandle::set_port()` modify existing links. Custom requests can be made
+/// using the [`message_mut()`](#method.message_mut) accessor.
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct LinkNewRequest {
     handle: Handle,
     message: LinkMessage,
     flags: u16,
 }
 
-impl LinkAddRequest {
+impl LinkNewRequest {
     pub(crate) fn new(handle: Handle, message: LinkMessage) -> Self {
-        LinkAddRequest {
+        LinkNewRequest {
             handle,
             message,
-            flags: NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL,
+            flags: DEFAULT_NEW_FLAGS,
         }
     }
 
-    /// Replace existing matching link.
-    pub fn replace(self) -> Self {
-        let mut ret = self;
-        ret.flags -= NLM_F_EXCL;
-        ret.flags |= NLM_F_REPLACE;
-        ret
-    }
-
-    /// Setting arbitrary [NetlinkHeader] flags
+    /// Override the netlink header flags for this request.
     pub fn set_flags(self, flags: u16) -> Self {
         let mut ret = self;
         ret.flags = flags;
         ret
     }
 
+    /// Return a mutable reference to the request message.
+    pub fn message_mut(&mut self) -> &mut LinkMessage {
+        &mut self.message
+    }
+
     /// Execute the request.
     pub async fn execute(self) -> Result<(), Error> {
-        let LinkAddRequest {
+        let LinkNewRequest {
             mut handle,
             message,
             flags,

@@ -20,21 +20,22 @@ use crate::{link::LinkMessageBuilder, packet_route::link::InfoKind};
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkTun> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkTun>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkTun;
 
 impl LinkTun {
     /// Equal to `LinkMessageBuilder::<LinkTun>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkTun>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkTun> {
     /// Create [LinkMessageBuilder] for TUN interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkTun>::new_with_info_kind(InfoKind::Tun)
-            .name(name.to_string())
+            .name(name)
     }
 }

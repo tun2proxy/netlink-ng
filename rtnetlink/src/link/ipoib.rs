@@ -29,22 +29,23 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkIpoib> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkIpoib>` for more detail.
+#[derive(Clone, Default, Debug)]
+#[non_exhaustive]
 pub struct LinkIpoib;
 
 impl LinkIpoib {
     /// Equal to `LinkMessageBuilder::<LinkIpoib>::new()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkIpoib>::new(name)
     }
 }
 
 impl LinkMessageBuilder<LinkIpoib> {
     /// Create [LinkMessageBuilder] for IPoIB interface type
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         LinkMessageBuilder::<LinkIpoib>::new_with_info_kind(InfoKind::Ipoib)
-            .name(name.to_string())
+            .name(name)
     }
 
     fn append_info_data(self, info: InfoIpoib) -> Self {

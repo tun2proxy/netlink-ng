@@ -28,15 +28,15 @@ use crate::{
 /// }
 /// ```
 ///
-/// Please check LinkMessageBuilder::<LinkBridge> for more detail.
-#[derive(Default, Debug)]
+/// Please check `LinkMessageBuilder::<LinkBridge>` for more detail.
+#[derive(Clone, Default, Debug)]
 pub struct LinkBridge {
     boolopt: Option<BridgeBooleanOptions>,
 }
 
 impl LinkBridge {
     /// Equal to `LinkMessageBuilder::<LinkBridge>::new().up()`
-    pub fn new(name: &str) -> LinkMessageBuilder<Self> {
+    pub fn new(name: impl Into<String>) -> LinkMessageBuilder<Self> {
         LinkMessageBuilder::<LinkBridge>::new(name).up()
     }
 
@@ -62,11 +62,11 @@ impl LinkBridge {
 
 impl LinkMessageBuilder<LinkBridge> {
     /// Create [LinkMessageBuilder] for linux bridge
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         let mut builder = LinkMessageBuilder::<LinkBridge>::new_with_info_kind(
             InfoKind::Bridge,
         )
-        .name(name.to_string());
+        .name(name);
         builder.set_pre_build_info_data_func(
             LinkBridge::pre_build_info_data_process,
         );

@@ -3,21 +3,15 @@
 use futures_util::stream::StreamExt;
 
 use crate::{
-    packet_core::{NetlinkMessage, NLM_F_ACK, NLM_F_REQUEST},
-    packet_route::{
-        tc::{
-            TcAction, TcActionAttribute, TcActionGeneric, TcActionMirror,
-            TcActionMirrorOption, TcActionOption, TcActionType, TcAttribute,
-            TcFilterU32, TcFilterU32Option, TcHandle, TcHeader, TcMessage,
-            TcMirror, TcMirrorActionType, TcOption, TcU32Key, TcU32Selector,
-            TcU32SelectorFlags,
-        },
-        RouteNetlinkMessage,
-    },
+    packet_core::{NetlinkMessage, NLM_F_ACK, NLM_F_CREATE, NLM_F_REQUEST},
+    packet_route::{tc::TcMessage, RouteNetlinkMessage},
     try_nl, Error, Handle,
 };
 
+const ETH_P_ALL: u16 = 0x0003;
+
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct TrafficFilterNewRequest {
     handle: Handle,
     message: TcMessage,
@@ -25,12 +19,38 @@ pub struct TrafficFilterNewRequest {
 }
 
 impl TrafficFilterNewRequest {
-    pub(crate) fn new(handle: Handle, ifindex: i32, flags: u16) -> Self {
-        Self {
+    pub(crate) fn new(handle: Handle, message: TcMessage, flags: u16) -> Self {
+        let mut ret = Self {
             handle,
-            message: TcMessage::with_index(ifindex),
-            flags: NLM_F_REQUEST | flags,
+            message,
+            flags: NLM_F_REQUEST | NLM_F_ACK | flags,
+        };
+        ret.apply_default_protocol();
+        ret
+    }
+
+    /// Override the netlink header flags for this request.
+    ///
+    /// This replaces the default flags and any operation flags selected by
+    /// the [`TrafficFilterHandle`](crate::TrafficFilterHandle) method that
+    /// created this request.
+    pub fn set_flags(mut self, flags: u16) -> Self {
+        self.flags = flags;
+        self.apply_default_protocol();
+        self
+    }
+
+    fn apply_default_protocol(&mut self) {
+        if (self.flags & NLM_F_CREATE != 0)
+            && (self.message.header.info & 0xffff == 0)
+        {
+            self.message.header.info = u32::from(ETH_P_ALL.to_be());
         }
+    }
+
+    /// Return a mutable reference to the request message.
+    pub fn message_mut(&mut self) -> &mut TcMessage {
+        &mut self.message
     }
 
     /// Execute the request
@@ -44,127 +64,13 @@ impl TrafficFilterNewRequest {
         let mut req = NetlinkMessage::from(
             RouteNetlinkMessage::NewTrafficFilter(message),
         );
-        req.header.flags = NLM_F_ACK | flags;
+        req.header.flags = flags;
 
         let mut response = handle.request(req)?;
         while let Some(message) = response.next().await {
             try_nl!(message);
         }
         Ok(())
-    }
-
-    /// Set interface index.
-    /// Equivalent to `dev STRING`, dev and block are mutually exlusive.
-    pub fn index(mut self, index: i32) -> Self {
-        self.message.header.index = index;
-        self
-    }
-
-    /// Set block index.
-    /// Equivalent to `block BLOCK_INDEX`.
-    pub fn block(mut self, block_index: u32) -> Self {
-        self.message.header.index = TcHeader::TCM_IFINDEX_MAGIC_BLOCK as i32;
-        self.message.header.parent = block_index.into();
-        self
-    }
-
-    /// Set parent.
-    /// Equivalent to `[ root | ingress | egress | parent CLASSID ]`
-    /// command args. They are mutually exclusive.
-    pub fn parent(mut self, parent: u32) -> Self {
-        self.message.header.parent = parent.into();
-        self
-    }
-
-    /// Set parent to root.
-    pub fn root(mut self) -> Self {
-        self.message.header.parent = TcHandle::ROOT;
-        self
-    }
-
-    /// Set parent to ingress.
-    pub fn ingress(mut self) -> Self {
-        self.message.header.parent =
-            TcHandle::new(0xffff, TcHandle::MIN_INGRESS);
-        self
-    }
-
-    /// Set parent to egress.
-    pub fn egress(mut self) -> Self {
-        self.message.header.parent =
-            TcHandle::new(0xffff, TcHandle::MIN_EGRESS);
-        self
-    }
-
-    /// Set priority.
-    /// Equivalent to `priority PRIO` or `pref PRIO`.
-    pub fn priority(mut self, priority: u16) -> Self {
-        self.message.header.info = u32::from(TcHandle::new(priority, priority));
-        self
-    }
-
-    /// Set protocol.
-    /// Equivalent to `protocol PROT`.
-    /// Default: ETH_P_ALL 0x0003, see llproto_names at iproute2/lib/ll_proto.c.
-    pub fn protocol(mut self, protocol: u16) -> Self {
-        self.message.header.info = u32::from(TcHandle::new(
-            (self.message.header.info >> 16) as u16,
-            protocol,
-        ));
-        self
-    }
-
-    /// The 32bit filter allows to match arbitrary bitfields in the packet.
-    /// Equivalent to `tc filter ... u32`.
-    pub fn u32(mut self, options: &[TcFilterU32Option]) -> Result<Self, Error> {
-        if self
-            .message
-            .attributes
-            .iter()
-            .any(|nla| matches!(nla, TcAttribute::Kind(_)))
-        {
-            return Err(Error::InvalidNla(
-                "message kind has already been set.".to_string(),
-            ));
-        }
-        self.message
-            .attributes
-            .push(TcAttribute::Kind(TcFilterU32::KIND.to_string()));
-        let mut nla_opts = Vec::new();
-        for opt in options {
-            nla_opts.push(TcOption::U32(opt.clone()));
-        }
-        self.message.attributes.push(TcAttribute::Options(nla_opts));
-        Ok(self)
-    }
-
-    /// Use u32 to implement traffic redirect.
-    /// Equivalent to
-    /// `tc filter add [dev source] [parent ffff:] [protocol all] \
-    ///     u32 match u8 0 0 action mirred egress redirect dev dest`
-    /// You need to set the `parent` and `protocol` before call redirect.
-    pub fn redirect(self, dst_index: u32) -> Result<Self, Error> {
-        let mut sel_na = TcU32Selector::default();
-        sel_na.flags = TcU32SelectorFlags::Terminal;
-        sel_na.nkeys = 1;
-        sel_na.keys = vec![TcU32Key::default()];
-        let mut tc_mirror_nla = TcMirror::default();
-        tc_mirror_nla.generic = TcActionGeneric::default();
-        tc_mirror_nla.generic.action = TcActionType::Stolen;
-        tc_mirror_nla.eaction = TcMirrorActionType::EgressRedir;
-        tc_mirror_nla.ifindex = dst_index;
-        let mut action_nla = TcAction::default();
-        action_nla.attributes = vec![
-            TcActionAttribute::Kind(TcActionMirror::KIND.to_string()),
-            TcActionAttribute::Options(vec![TcActionOption::Mirror(
-                TcActionMirrorOption::Parms(tc_mirror_nla),
-            )]),
-        ];
-        let u32_nla = vec![
-            TcFilterU32Option::Selector(sel_na),
-            TcFilterU32Option::Action(vec![action_nla]),
-        ];
-        self.u32(&u32_nla)
     }
 }
 
@@ -177,6 +83,7 @@ mod test {
     use tokio::runtime::Runtime;
 
     use crate::{
+        netns::{NETNS_PATH, SELF_NS_PATH},
         new_connection,
         packet_route::{
             link::LinkMessage,
@@ -185,12 +92,16 @@ mod test {
                 TcU32Key, TcU32SelectorFlags,
             },
         },
-        Handle, LinkVeth, NetworkNamespace, NETNS_PATH, SELF_NS_PATH,
+        Handle, LinkVeth, NetworkNamespace, TcMessageBuilder,
     };
 
     const TEST_NS: &str = "netlink_test_filter_ns";
     const TEST_VETH_1: &str = "test_veth_1";
     const TEST_VETH_2: &str = "test_veth_2";
+    const ETH_P_ALL: u16 = 0x0003;
+    const ETH_P_IP: u16 = 0x0800;
+    const ETH_P_IPV6: u16 = 0x86dd;
+    const TEST_PARENT: u32 = 0xffff0000;
 
     struct Netns {
         path: String,
@@ -265,95 +176,126 @@ mod test {
 
     async fn test_async_new_filter() {
         let (handle, test1, test2, _netns) = setup_env().await;
-        handle
-            .qdisc()
-            .add(test1.header.index as i32)
-            .ingress()
-            .execute()
-            .await
-            .unwrap();
+        let message = TcMessageBuilder::with_dev(test1.header.index)
+            .ingress_qdisc()
+            .build();
+        handle.qdisc().add(message).execute().await.unwrap();
 
-        handle
-            .qdisc()
-            .add(test2.header.index as i32)
-            .ingress()
-            .execute()
-            .await
-            .unwrap();
+        let message = TcMessageBuilder::with_dev(test2.header.index)
+            .ingress_qdisc()
+            .build();
+        handle.qdisc().add(message).execute().await.unwrap();
 
-        handle
-            .traffic_filter(test1.header.index as i32)
-            .add()
-            .parent(0xffff0000)
-            .protocol(0x0003)
+        let message = TcMessageBuilder::with_dev(test1.header.index)
+            .parent(TEST_PARENT)
+            .priority(0x1234)
+            .protocol(ETH_P_IP)
             .redirect(test2.header.index)
-            .unwrap()
+            .build();
+        handle
+            .traffic_filter()
+            .add(message)
             .execute()
             .await
             .unwrap();
 
-        // Verify that attempting to set 2 redirects causes and error
-        assert!(handle
-            .traffic_filter(test1.header.index as i32)
-            .add()
-            .parent(0xffff0000)
-            .protocol(0x0003)
+        let message = TcMessageBuilder::with_dev(test1.header.index)
+            .parent(TEST_PARENT)
+            .protocol(ETH_P_IPV6)
+            .priority(0x5678)
             .redirect(test2.header.index)
-            .unwrap()
-            .redirect(test1.header.index)
-            .is_err());
+            .build();
+        handle
+            .traffic_filter()
+            .add(message)
+            .execute()
+            .await
+            .unwrap();
+
+        // Creating a filter defaults to ETH_P_ALL.
+        let message = TcMessageBuilder::with_dev(test1.header.index)
+            .parent(TEST_PARENT)
+            .redirect(test2.header.index)
+            .build();
+        handle
+            .traffic_filter()
+            .add(message)
+            .execute()
+            .await
+            .unwrap();
 
         let mut filters_iter = handle
-            .traffic_filter(test1.header.index as i32)
+            .traffic_filter()
             .get()
+            .dev(test1.header.index)
             .root()
             .execute();
 
+        let expected_first =
+            (u32::from(0x1234_u16) << 16) | u32::from(ETH_P_IP.to_be());
+        let expected_second =
+            (u32::from(0x5678_u16) << 16) | u32::from(ETH_P_IPV6.to_be());
         let mut found = false;
+        let mut found_second = false;
+        let mut found_default_protocol = false;
         while let Some(nl_msg) = filters_iter.try_next().await.unwrap() {
-            //filters.push(nl_msg.clone());
-            if nl_msg.header.handle == 0x80000800.into() {
-                let mut iter = nl_msg.attributes.iter();
-                assert_eq!(
-                    iter.next().unwrap(),
-                    &TcAttribute::Kind(TcFilterU32::KIND.to_string()),
-                );
-                assert!(matches!(iter.next().unwrap(), &TcAttribute::Chain(_)));
-                // TCA_OPTIONS
-                let nla = iter.next().unwrap();
-                let filter = if let TcAttribute::Options(f) = nla {
-                    f
-                } else {
-                    panic!("expect options nla");
+            let Some(selector) = nl_msg.attributes.iter().find_map(|attr| {
+                let TcAttribute::Options(options) = attr else {
+                    return None;
                 };
-                let mut fi = filter.iter();
-                let fa = fi.next().unwrap();
-                let ua = if let TcOption::U32(u) = fa {
-                    u
-                } else {
-                    panic!("expect u32 nla");
-                };
-                // TCA_U32_SEL
-                let sel = if let TcFilterU32Option::Selector(s) = ua {
-                    s
-                } else {
-                    panic!("expect sel nla");
-                };
-                assert_eq!(sel.flags, TcU32SelectorFlags::Terminal);
-                assert_eq!(sel.nkeys, 1);
-                assert_eq!(sel.keys.len(), 1);
-                assert_eq!(sel.keys[0], TcU32Key::default());
+                options.iter().find_map(|option| match option {
+                    TcOption::U32(TcFilterU32Option::Selector(selector)) => {
+                        Some(selector)
+                    }
+                    _ => None,
+                })
+            }) else {
+                continue;
+            };
+            let info = nl_msg.header.info;
+            if info == expected_second {
+                found_second = true;
+            }
+            if u16::from_be(info as u16) == ETH_P_ALL {
+                found_default_protocol = true;
+            }
+            if info == expected_first {
+                let mut attrs = nl_msg.attributes.iter();
+                assert!(attrs.any(|attr| {
+                    matches!(
+                        attr,
+                        TcAttribute::Kind(kind) if kind == TcFilterU32::KIND
+                    )
+                }));
+                assert!(nl_msg
+                    .attributes
+                    .iter()
+                    .any(|attr| matches!(attr, TcAttribute::Chain(_))));
+                assert_eq!(selector.flags, TcU32SelectorFlags::Terminal);
+                assert_eq!(selector.nkeys, 1);
+                assert_eq!(selector.keys.len(), 1);
+                assert_eq!(selector.keys[0], TcU32Key::default());
                 found = true;
-                break;
             }
         }
         if !found {
-            panic!("not found :{} filter.", test1.header.index);
+            panic!(
+                "not found filter with priority 0x1234 and protocol \
+                 ETH_P_IP on interface {}",
+                test1.header.index
+            );
         }
+        assert!(
+            found_second,
+            "protocol was overwritten when priority was set after it"
+        );
+        assert!(
+            found_default_protocol,
+            "created filter did not default to ETH_P_ALL"
+        );
     }
 
     #[test]
-    #[cfg_attr(not(feature = "test_as_root"), ignore)]
     fn test_new_filter() {
         Runtime::new().unwrap().block_on(test_async_new_filter());
     }
