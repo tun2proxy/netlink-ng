@@ -4,14 +4,15 @@ use std::{fmt, io};
 
 use crate::{
     append_bytes, append_i32, append_u32, buffer::NETLINK_HEADER_LEN,
-    parse_i32, parse_string, parse_u32, DefaultNla, Emitable, Field, Nla,
-    NlaBuffer, NlasIterator, Parseable, Rest, NLA_F_NESTED, NLA_HEADER_SIZE,
-    NLM_F_ACK_TLVS, NLM_F_CAPPED,
+    parse_i32, parse_string, parse_u32, DefaultNla, EmitWriter, Emitable,
+    Field, Nla, NlaBuffer, NlasIterator, Parseable, Rest, NLA_F_NESTED,
+    NLA_HEADER_SIZE, NLM_F_ACK_TLVS, NLM_F_CAPPED,
 };
 
 const CODE: Field = 0..4;
 const PAYLOAD: Rest = 4..;
 const ERROR_HEADER_LEN: usize = PAYLOAD.start;
+const NLMSG_ALIGNTO: usize = 4;
 
 /// Error message string.
 pub(crate) const NLMSGERR_ATTR_MSG: u16 = 1;
@@ -55,8 +56,6 @@ pub enum DecodeErrorKind {
     InvalidValue,
     /// The value is not valid UTF-8.
     InvalidUtf8,
-    /// Please report this bug to the rust-netlink team.
-    Bug,
 }
 
 impl fmt::Display for DecodeErrorKind {
@@ -66,7 +65,6 @@ impl fmt::Display for DecodeErrorKind {
             Self::InvalidLength => f.write_str("invalid length"),
             Self::InvalidValue => f.write_str("invalid value"),
             Self::InvalidUtf8 => f.write_str("invalid utf-8"),
-            Self::Bug => f.write_str("bug"),
         }
     }
 }
@@ -79,8 +77,10 @@ impl fmt::Display for DecodeErrorKind {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DecodeError {
-    kind: DecodeErrorKind,
-    msg: String,
+    /// The category of the error.
+    pub kind: DecodeErrorKind,
+    /// The error message.
+    pub msg: String,
 }
 
 impl DecodeError {
@@ -175,8 +175,6 @@ pub enum EncodeErrorKind {
     TooLarge,
     /// The value is invalid for its protocol or attribute type.
     InvalidValue,
-    /// The destination buffer is smaller than the encoded value.
-    BufferTooSmall,
     /// Please report this bug to rust-netlink team or request new enum
     /// variant.
     Bug,
@@ -187,7 +185,6 @@ impl fmt::Display for EncodeErrorKind {
         match self {
             Self::TooLarge => f.write_str("value too large"),
             Self::InvalidValue => f.write_str("invalid value"),
-            Self::BufferTooSmall => f.write_str("buffer too small"),
             Self::Bug => f.write_str("bug"),
         }
     }
@@ -201,7 +198,9 @@ impl fmt::Display for EncodeErrorKind {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct EncodeError {
+    /// The category of the error.
     pub kind: EncodeErrorKind,
+    /// The error message.
     pub msg: String,
 }
 
@@ -229,16 +228,6 @@ impl EncodeError {
             "netlink attribute type {kind} value is too long: {len} > \
              {maximum_length} bytes"
         ))
-    }
-
-    pub fn buffer_too_small(buffer_len: usize, minimum_length: usize) -> Self {
-        Self {
-            kind: EncodeErrorKind::BufferTooSmall,
-            msg: format!(
-                "buffer has length {buffer_len}, but at least \
-                 {minimum_length} bytes are required"
-            ),
-        }
     }
 
     pub fn length_overflow(what: &str) -> Self {
@@ -300,20 +289,6 @@ impl std::fmt::Display for EncodeError {
 impl std::error::Error for EncodeError {}
 
 impl DecodeError {
-    pub fn invalid_buffer(
-        name: &str,
-        received: usize,
-        minimum_length: usize,
-    ) -> Self {
-        Self::new(
-            DecodeErrorKind::BufferTooSmall,
-            format!(
-                "Invalid buffer {name}. Expected at least {minimum_length} \
-                 bytes, received {received} bytes"
-            ),
-        )
-    }
-
     pub fn invalid_mac_address(received: usize) -> Self {
         Self::new(
             DecodeErrorKind::InvalidValue,
@@ -374,12 +349,13 @@ impl DecodeError {
         )
     }
 
-    pub fn buffer_too_small(buffer_len: usize, value_len: usize) -> Self {
+    /// Create an error for a buffer shorter than the decoded value.
+    pub fn buffer_too_small(buffer_len: usize, minimum_length: usize) -> Self {
         Self::new(
             DecodeErrorKind::BufferTooSmall,
             format!(
                 "Buffer too small: {buffer_len} (should be at least \
-                 {value_len} bytes)"
+                 {minimum_length} bytes)"
             ),
         )
     }
@@ -414,7 +390,7 @@ pub enum ExtendedAckAttribute {
 }
 
 impl Nla for ExtendedAckAttribute {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::Msg(msg) => {
                 append_bytes(out, msg.as_bytes());
@@ -426,7 +402,7 @@ impl Nla for ExtendedAckAttribute {
             Self::Cookie(cookie) => append_bytes(out, cookie),
             Self::Policy(nlas) => {
                 for nla in nlas {
-                    nla.emit(out)?;
+                    nla.emit_nested(out)?;
                 }
             }
             Self::Other(nla) => nla.emit_value(out)?,
@@ -445,11 +421,26 @@ impl Nla for ExtendedAckAttribute {
             Self::Other(nla) => nla.kind(),
         }
     }
+
+    fn is_nested(&self) -> bool {
+        match self {
+            Self::Policy(_) => true,
+            Self::Other(nla) => nla.is_nested(),
+            _ => false,
+        }
+    }
+
+    fn is_network_byteorder(&self) -> bool {
+        match self {
+            Self::Other(nla) => nla.is_network_byteorder(),
+            _ => false,
+        }
+    }
 }
 
 impl<'a> Parseable<NlaBuffer<'a>> for ExtendedAckAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             NLMSGERR_ATTR_MSG => Self::Msg(
                 parse_string(buf.value())
                     .context("invalid NLMSGERR_ATTR_MSG value")?,
@@ -492,22 +483,12 @@ impl<T: AsRef<[u8]>> ErrorBuffer<T> {
     /// Check that the buffer is large enough to contain an error code and
     /// create an `ErrorBuffer` from it.
     ///
-    /// The buffer is parsed without knowledge of the netlink header flags, so
-    /// extended ACK attributes cannot be separated from the echoed original
-    /// request. Use [`ErrorBuffer::new_with_flags`] with the flags of the
-    /// enclosing `NLMSG_ERROR` message to parse extended ACKs.
-    pub fn new(buffer: T) -> Result<Self, DecodeError> {
-        Self::new_with_flags(buffer, 0)
-    }
-
-    /// Create an `ErrorBuffer` from an `NLMSG_ERROR` payload and the flags of
-    /// the enclosing netlink header.
-    ///
-    /// The flags are used to locate the extended ACK attributes: the kernel
-    /// sets [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) when attributes are
-    /// present and [`NLM_F_CAPPED`](crate::NLM_F_CAPPED) when the echoed
-    /// original request was truncated to its header.
-    pub fn new_with_flags(buffer: T, flags: u16) -> Result<Self, DecodeError> {
+    /// `flags` must be the flags of the enclosing `NLMSG_ERROR` message. They
+    /// are used to locate the extended ACK attributes: the kernel sets
+    /// [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) when attributes are present
+    /// and [`NLM_F_CAPPED`](crate::NLM_F_CAPPED) when the echoed original
+    /// request was truncated to its header.
+    pub fn new(buffer: T, flags: u16) -> Result<Self, DecodeError> {
         let packet = ErrorBuffer { buffer, flags };
         packet
             .check_buffer_length()
@@ -552,6 +533,11 @@ impl<'a, T: AsRef<[u8]> + ?Sized> ErrorBuffer<&'a T> {
     }
 
     /// Return the echoed original request bytes.
+    ///
+    /// When the enclosing message has [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS)
+    /// set, the returned slice includes the `NLMSG_ALIGN` padding between the
+    /// echoed request and the extended ACK attributes. The embedded netlink
+    /// header contains the unpadded request length.
     ///
     /// When the enclosing message has neither
     /// [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) nor
@@ -658,43 +644,158 @@ pub struct ErrorMessage {
     pub code: i32,
     /// The echoed original request, without the extended ACK attributes.
     ///
+    /// When the enclosing message has [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS)
+    /// set, this includes the `NLMSG_ALIGN` padding between the echoed request
+    /// and the extended ACK attributes. The embedded netlink header contains
+    /// the unpadded request length. If [`Self::extended_ack`] is non-empty,
+    /// this must contain a valid embedded netlink message, or just its header
+    /// when the enclosing message is capped; otherwise emission fails.
+    ///
     /// When the enclosing message has neither
     /// [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) nor
     /// [`NLM_F_CAPPED`](crate::NLM_F_CAPPED) set, this contains all the bytes
     /// that follow the error code, as in previous versions.
-    pub header: Vec<u8>,
+    pub original_request: Vec<u8>,
     /// Extended ACK attributes, if the enclosing message has the
     /// [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) flag.
+    ///
+    /// When this message is emitted in a [`NetlinkMessage`], a non-empty
+    /// `extended_ack` causes [`NLM_F_ACK_TLVS`](crate::NLM_F_ACK_TLVS) to be
+    /// set in the emitted header.
+    ///
+    /// [`NetlinkMessage`]: crate::NetlinkMessage
     pub extended_ack: Vec<ExtendedAckAttribute>,
 }
 
 impl Emitable for ErrorMessage {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        if !self.extended_ack.is_empty() {
+            // Standalone emission has no enclosing netlink header, so infer
+            // whether the request is capped from its own length. A caller
+            // emitting through `NetlinkMessage` gets a flags-aware check.
+            self.validate_original_request_for_extended_ack(
+                self.original_request.len() == NETLINK_HEADER_LEN,
+            )?;
+        }
         append_i32(out, self.code);
-        append_bytes(out, &self.header);
-        self.extended_ack.emit(out)
+        append_bytes(out, &self.original_request);
+        if !self.extended_ack.is_empty() {
+            let padding = (NLMSG_ALIGNTO
+                - self.original_request.len() % NLMSG_ALIGNTO)
+                % NLMSG_ALIGNTO;
+            if padding != 0 {
+                out.len().checked_add(padding).ok_or_else(|| {
+                    EncodeError::length_overflow("extended ACK request padding")
+                })?;
+                // Extended ACK attributes start at an NLMSG_ALIGN boundary.
+                out.append_zeroed(padding);
+            }
+        }
+        self.extended_ack.emit_nested(out)
     }
 }
 
 impl<T: AsRef<[u8]>> Parseable<ErrorBuffer<&T>> for ErrorMessage {
     fn parse(buf: &ErrorBuffer<&T>) -> Result<ErrorMessage, DecodeError> {
-        let (header, extended_ack) = buf.split()?;
+        let (original_request, extended_ack) = buf.split()?;
         let extended_ack = NlasIterator::new(extended_ack)?
             .map(|nla| ExtendedAckAttribute::parse(&nla))
             .collect::<Result<Vec<_>, _>>()
             .context("failed to parse extended ACK attributes")?;
         Ok(ErrorMessage {
             code: buf.code(),
-            header: header.to_vec(),
+            original_request: original_request.to_vec(),
             extended_ack,
         })
     }
 }
 
 impl ErrorMessage {
-    /// Returns the raw error code.
-    pub fn raw_code(&self) -> i32 {
-        self.code
+    /// Create an error message from its code, echoed request, and extended
+    /// ACK attributes.
+    ///
+    /// When `extended_ack` is non-empty, `original_request` must contain a
+    /// valid embedded netlink message, or just its header for a capped
+    /// message. Emission returns an [`EncodeError`] otherwise.
+    pub fn new(
+        code: i32,
+        original_request: Vec<u8>,
+        extended_ack: Vec<ExtendedAckAttribute>,
+    ) -> Self {
+        Self {
+            code,
+            original_request,
+            extended_ack,
+        }
+    }
+
+    pub(crate) fn validate_original_request_for_extended_ack(
+        &self,
+        capped: bool,
+    ) -> Result<(), EncodeError> {
+        let original_request_len = self.original_request.len();
+        if original_request_len < NETLINK_HEADER_LEN {
+            return Err(EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                format!(
+                    "extended ACK attributes require an embedded netlink \
+                     header of {NETLINK_HEADER_LEN} bytes, but \
+                     original_request is only {original_request_len} bytes"
+                ),
+            ));
+        }
+
+        let embedded_len = u32::from_ne_bytes([
+            self.original_request[0],
+            self.original_request[1],
+            self.original_request[2],
+            self.original_request[3],
+        ]) as usize;
+
+        if embedded_len < NETLINK_HEADER_LEN {
+            return Err(EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                format!(
+                    "embedded netlink message length is {embedded_len}, but \
+                     it must be at least {NETLINK_HEADER_LEN} bytes"
+                ),
+            ));
+        }
+
+        if capped {
+            if original_request_len != NETLINK_HEADER_LEN {
+                return Err(EncodeError::new(
+                    EncodeErrorKind::InvalidValue,
+                    format!(
+                        "a capped original_request must contain exactly the \
+                         {NETLINK_HEADER_LEN}-byte netlink header, but it is \
+                         {original_request_len} bytes"
+                    ),
+                ));
+            }
+        } else {
+            let aligned_len = embedded_len.saturating_add(NLMSG_ALIGNTO - 1)
+                & !(NLMSG_ALIGNTO - 1);
+            if original_request_len != embedded_len
+                && original_request_len != aligned_len
+            {
+                return Err(EncodeError::new(
+                    EncodeErrorKind::InvalidValue,
+                    format!(
+                        "original_request is {original_request_len} bytes, \
+                         but the embedded netlink message is {embedded_len} \
+                         bytes (aligned length {aligned_len})"
+                    ),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Return whether this message is a successful acknowledgement.
+    pub fn is_ack(&self) -> bool {
+        self.code == 0
     }
 
     /// According to [`netlink(7)`](https://linux.die.net/man/7/netlink)
@@ -706,7 +807,7 @@ impl ErrorMessage {
         // Use `saturating_abs()` as `i32::MIN` has no positive `i32`
         // representation and `abs()` would panic on such malformed
         // netlink error code.
-        io::Error::from_raw_os_error(self.raw_code().saturating_abs())
+        io::Error::from_raw_os_error(self.code.saturating_abs())
     }
 
     /// Return the human readable message from the extended ACK attributes, if
@@ -731,6 +832,8 @@ impl fmt::Display for ErrorMessage {
     }
 }
 
+impl std::error::Error for ErrorMessage {}
+
 impl From<ErrorMessage> for io::Error {
     fn from(e: ErrorMessage) -> io::Error {
         e.to_io()
@@ -745,7 +848,8 @@ mod tests {
 
     #[test]
     fn new_reports_decode_error_kind() {
-        let err = ErrorBuffer::new(vec![0; ERROR_HEADER_LEN - 1]).unwrap_err();
+        let err =
+            ErrorBuffer::new(vec![0; ERROR_HEADER_LEN - 1], 0).unwrap_err();
         assert_eq!(err.kind(), crate::DecodeErrorKind::BufferTooSmall);
     }
 
@@ -753,10 +857,6 @@ mod tests {
     fn encode_error_display_includes_kind() {
         assert_eq!(EncodeErrorKind::TooLarge.to_string(), "value too large");
         assert_eq!(EncodeErrorKind::InvalidValue.to_string(), "invalid value");
-        assert_eq!(
-            EncodeErrorKind::BufferTooSmall.to_string(),
-            "buffer too small"
-        );
         assert_eq!(EncodeErrorKind::Bug.to_string(), "bug");
 
         let error = EncodeError::too_large("attribute is 70000 bytes");
@@ -767,11 +867,27 @@ mod tests {
     }
 
     #[test]
+    fn error_message_constructor() {
+        let mut original_request = vec![0u8; NETLINK_HEADER_LEN];
+        original_request[..4]
+            .copy_from_slice(&(NETLINK_HEADER_LEN as u32).to_ne_bytes());
+        let msg = ErrorMessage::new(
+            -22,
+            original_request.clone(),
+            vec![ExtendedAckAttribute::Msg("invalid argument".into())],
+        );
+        assert_eq!(msg.code, -22);
+        assert_eq!(msg.original_request, original_request);
+        assert_eq!(msg.extended_ack_message(), Some("invalid argument"));
+        assert!(!msg.is_ack());
+    }
+
+    #[test]
     fn into_io_error() {
         let io_err = io::Error::from_raw_os_error(95);
         let err_msg = ErrorMessage {
             code: -95,
-            header: vec![],
+            original_request: vec![],
             extended_ack: vec![],
         };
 
@@ -784,18 +900,18 @@ mod tests {
     #[test]
     fn parse_ack() {
         let bytes = vec![0, 0, 0, 0];
-        let msg = ErrorBuffer::new(&bytes)
+        let msg = ErrorBuffer::new(&bytes, 0)
             .and_then(|buf| ErrorMessage::parse(&buf))
             .expect("failed to parse NLMSG_ERROR");
         assert_eq!(
             ErrorMessage {
                 code: 0,
-                header: Vec::new(),
+                original_request: Vec::new(),
                 extended_ack: Vec::new(),
             },
             msg
         );
-        assert_eq!(msg.raw_code(), 0);
+        assert!(msg.is_ack());
     }
 
     #[test]
@@ -803,34 +919,40 @@ mod tests {
         let error_code: i32 = -1234;
         let mut bytes = vec![0, 0, 0, 0];
         bytes.copy_from_slice(&error_code.to_ne_bytes());
-        let msg = ErrorBuffer::new(&bytes)
+        let msg = ErrorBuffer::new(&bytes, 0)
             .and_then(|buf| ErrorMessage::parse(&buf))
             .expect("failed to parse NLMSG_ERROR");
         assert_eq!(
             ErrorMessage {
                 code: error_code,
-                header: Vec::new(),
+                original_request: Vec::new(),
                 extended_ack: Vec::new(),
             },
             msg
         );
-        assert_eq!(msg.raw_code(), error_code);
+        assert!(!msg.is_ack());
     }
 
     #[test]
     fn nack_with_min_code_not_panic() {
         let mut bytes = vec![0, 0, 0, 0];
         bytes.copy_from_slice(&i32::MIN.to_ne_bytes());
-        let msg = ErrorBuffer::new(&bytes)
+        let msg = ErrorBuffer::new(&bytes, 0)
             .and_then(|buf| ErrorMessage::parse(&buf))
             .expect("failed to parse NLMSG_ERROR");
         assert_eq!(msg.code, i32::MIN);
-        assert_eq!(msg.raw_code(), i32::MIN);
+        assert!(!msg.is_ack());
 
         let io_err = msg.to_io();
         assert_eq!(io_err.raw_os_error(), Some(i32::MAX));
         // `Display` goes through `to_io()`, must not panic either.
         assert_eq!(msg.to_string(), io_err.to_string());
+    }
+
+    #[test]
+    fn error_message_implements_error() {
+        fn assert_error<T: std::error::Error>() {}
+        assert_error::<ErrorMessage>();
     }
 }
 
@@ -866,7 +988,7 @@ mod extended_ack_tests {
         payload: &T,
         flags: u16,
     ) -> Result<ErrorMessage, DecodeError> {
-        let buf = ErrorBuffer::new_with_flags(payload, flags)?;
+        let buf = ErrorBuffer::new(payload, flags)?;
         ErrorMessage::parse(&buf)
     }
 
@@ -879,7 +1001,7 @@ mod extended_ack_tests {
 
         let msg = parse(&payload, NLM_F_CAPPED | NLM_F_ACK_TLVS).unwrap();
         assert_eq!(msg.code, -22);
-        assert_eq!(msg.header, request);
+        assert_eq!(msg.original_request, request);
         assert_eq!(msg.extended_ack, attributes);
         assert_eq!(msg.extended_ack_message(), Some("invalid argument"));
     }
@@ -895,7 +1017,7 @@ mod extended_ack_tests {
         let payload = error_payload(-22, &request, &attributes);
 
         let msg = parse(&payload, NLM_F_ACK_TLVS).unwrap();
-        assert_eq!(msg.header, request);
+        assert_eq!(msg.original_request, request);
         assert_eq!(msg.extended_ack, attributes);
 
         // The original request is not mistaken for an extended ACK attribute.
@@ -916,8 +1038,51 @@ mod extended_ack_tests {
         }
 
         let msg = parse(&payload, NLM_F_ACK_TLVS).unwrap();
-        assert_eq!(msg.header, payload[4..24]);
+        assert_eq!(msg.original_request, payload[4..24]);
         assert_eq!(msg.extended_ack, attributes);
+    }
+
+    #[test]
+    fn policy_and_unknown_attribute_flags() {
+        use crate::{NlaBuffer, NLA_F_NESTED, NLA_F_NET_BYTEORDER};
+
+        let policy = ExtendedAckAttribute::Policy(vec![]);
+        assert_eq!(Nla::kind(&policy), NLMSGERR_ATTR_POLICY | NLA_F_NESTED);
+        assert_eq!(Nla::kind_bare(&policy), NLMSGERR_ATTR_POLICY);
+        assert!(Nla::is_nested(&policy));
+        assert!(!Nla::is_network_byteorder(&policy));
+
+        let mut policy_buf = Vec::new();
+        policy.emit(&mut policy_buf).unwrap();
+        let policy_nla = NlaBuffer::new(&policy_buf).unwrap();
+        assert_eq!(policy_nla.kind(), NLMSGERR_ATTR_POLICY | NLA_F_NESTED);
+        assert_eq!(policy_nla.kind_bare(), NLMSGERR_ATTR_POLICY);
+        assert!(policy_nla.is_nested());
+        assert_eq!(ExtendedAckAttribute::parse(&policy_nla).unwrap(), policy);
+
+        let other = ExtendedAckAttribute::Other(DefaultNla::new(
+            0x1234 | NLA_F_NESTED | NLA_F_NET_BYTEORDER,
+            vec![1],
+        ));
+        assert_eq!(
+            Nla::kind(&other),
+            0x1234 | NLA_F_NESTED | NLA_F_NET_BYTEORDER
+        );
+        assert_eq!(Nla::kind_bare(&other), 0x1234);
+        assert!(Nla::is_nested(&other));
+        assert!(Nla::is_network_byteorder(&other));
+
+        let mut other_buf = Vec::new();
+        other.emit(&mut other_buf).unwrap();
+        let other_nla = NlaBuffer::new(&other_buf).unwrap();
+        assert_eq!(
+            other_nla.kind(),
+            0x1234 | NLA_F_NESTED | NLA_F_NET_BYTEORDER
+        );
+        assert_eq!(other_nla.kind_bare(), 0x1234);
+        assert!(other_nla.is_nested());
+        assert!(other_nla.is_network_byteorder());
+        assert_eq!(ExtendedAckAttribute::parse(&other_nla).unwrap(), other);
     }
 
     #[test]
@@ -962,16 +1127,16 @@ mod extended_ack_tests {
     }
 
     #[test]
-    fn without_flags_trailer_stays_in_header() {
+    fn without_flags_trailer_stays_in_original_request() {
         let request = embedded_request(&[]);
         let attributes =
             vec![ExtendedAckAttribute::Msg("invalid argument".into())];
         let payload = error_payload(-22, &request, &attributes);
 
-        let msg = ErrorBuffer::new(&payload)
+        let msg = ErrorBuffer::new(&payload, 0)
             .and_then(|buf| ErrorMessage::parse(&buf))
             .unwrap();
-        assert_eq!(msg.header, payload[4..]);
+        assert_eq!(msg.original_request, payload[4..]);
         assert!(msg.extended_ack.is_empty());
     }
 
@@ -1009,5 +1174,84 @@ mod extended_ack_tests {
         let mut emitted = Vec::new();
         msg.emit(&mut emitted).unwrap();
         assert_eq!(emitted, payload);
+    }
+
+    #[test]
+    fn emit_rejects_extended_ack_without_valid_embedded_request() {
+        let attributes = vec![ExtendedAckAttribute::Msg("oops".into())];
+
+        for original_request in [
+            Vec::new(),
+            vec![0; NETLINK_HEADER_LEN - 1],
+            vec![0; NETLINK_HEADER_LEN],
+        ] {
+            let msg = ErrorMessage {
+                code: -22,
+                original_request,
+                extended_ack: attributes.clone(),
+            };
+
+            let mut emitted = Vec::new();
+            let error = msg.emit(&mut emitted).unwrap_err();
+            assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
+            assert!(emitted.is_empty());
+        }
+    }
+
+    #[test]
+    fn emit_accepts_capped_header_for_larger_embedded_request() {
+        let mut original_request = embedded_request(&[1, 2, 3]);
+        let full_len = original_request.len();
+        original_request.truncate(NETLINK_HEADER_LEN);
+        assert_eq!(
+            u32::from_ne_bytes([
+                original_request[0],
+                original_request[1],
+                original_request[2],
+                original_request[3],
+            ]) as usize,
+            full_len
+        );
+
+        let attributes = vec![ExtendedAckAttribute::Msg("oops".into())];
+        let msg = ErrorMessage {
+            code: -22,
+            original_request: original_request.clone(),
+            extended_ack: attributes.clone(),
+        };
+
+        let mut emitted = Vec::new();
+        msg.emit(&mut emitted).unwrap();
+        let parsed = parse(&emitted, NLM_F_CAPPED | NLM_F_ACK_TLVS).unwrap();
+        assert_eq!(parsed.original_request, original_request);
+        assert_eq!(parsed.extended_ack, attributes);
+    }
+
+    #[test]
+    fn emit_aligns_original_request_before_extended_ack() {
+        for payload_len in 0..=7 {
+            let request = embedded_request(&vec![0xaa; payload_len]);
+            let msg = ErrorMessage {
+                code: -22,
+                original_request: request.clone(),
+                extended_ack: vec![ExtendedAckAttribute::Msg("oops".into())],
+            };
+
+            let mut emitted = Vec::new();
+            msg.emit(&mut emitted).unwrap();
+            let parsed = parse(&emitted, NLM_F_ACK_TLVS).unwrap();
+
+            let padding = (4 - request.len() % 4) % 4;
+            let mut expected_request = request;
+            expected_request.resize(expected_request.len() + padding, 0);
+            assert_eq!(
+                parsed.original_request, expected_request,
+                "payload length {payload_len}"
+            );
+            assert_eq!(
+                parsed.extended_ack, msg.extended_ack,
+                "payload length {payload_len}"
+            );
+        }
     }
 }

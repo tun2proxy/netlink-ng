@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{
-    nla_total_size, DecodeError, EncodeError, EncodeErrorKind, NetlinkHeader,
-    NLA_F_NESTED, NLA_F_NET_BYTEORDER, NLA_HEADER_SIZE, NLA_MAX_VALUE_LEN,
-    NLA_TYPE_MASK,
+    nla_total_size, DecodeError, EmitWriter, EncodeError, EncodeErrorKind,
+    NetlinkHeader, NLA_F_NESTED, NLA_F_NET_BYTEORDER, NLA_HEADER_SIZE,
+    NLA_MAX_VALUE_LEN, NLA_TYPE_MASK,
 };
-
-/// Run `emit`, restoring `out` to its original length on error.
-///
-/// This is the single rollback implementation shared by [`Emitable::emit`]
-/// and [`Nla::emit`]. It intentionally does not handle panics.
-fn emit_with_rollback<F>(out: &mut Vec<u8>, emit: F) -> Result<(), EncodeError>
-where
-    F: FnOnce(&mut Vec<u8>) -> Result<(), EncodeError>,
-{
-    let start = out.len();
-    let result = emit(out);
-    if result.is_err() {
-        out.truncate(start);
-    }
-    result
-}
 
 /// A `NetlinkDeserializable` type can be deserialized from a netlink message
 /// header and payload.
@@ -41,33 +25,36 @@ pub trait NetlinkDeserializable: Sized {
 
 /// A type that can be serialized into netlink wire bytes.
 ///
-/// Implementations append to an existing [`Vec<u8>`] and return an
-/// [`EncodeError`] instead of panicking. [`Emitable::emit_value`] is the raw
-/// implementation hook: it only appends bytes and does not handle rollback.
-/// Call [`Emitable::emit`] to append a value transactionally.
+/// Implementations append to an [`EmitWriter`] and return an
+/// [`EncodeError`] instead of panicking. [`Emitable::emit_value`] is the
+/// implementation hook. Call [`Emitable::emit`] from outside an emission and
+/// [`Emitable::emit_nested`] when composing a child value inside another
+/// `emit_value` implementation.
 pub trait Emitable {
-    /// Append the serialized value to `out`.
+    /// Append the serialized value through the transactional writer.
     ///
-    /// Implementations must only append bytes. They must not truncate or
-    /// overwrite bytes that were already present in `out`.
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError>;
+    /// Implementations must only append bytes through the writer. They must
+    /// not attempt to patch bytes emitted by an enclosing transaction.
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError>;
 
     /// Append the serialized value to `out`, rolling back on error.
     ///
-    /// This records the original length, calls [`Emitable::emit_value`], and
-    /// truncates `out` back to its original length if emission fails. A
-    /// successful emission that leaves `out` shorter than its original length
-    /// is reported as an [`EncodeErrorKind::Bug`].
+    /// This is the public entry point. It creates an [`EmitWriter`] and runs
+    /// one transaction. The caller's buffer is not modified if emission
+    /// fails.
     fn emit(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        let start = out.len();
-        emit_with_rollback(out, |out| self.emit_value(out))?;
-        if out.len() < start {
-            return Err(EncodeError::new(
-                EncodeErrorKind::Bug,
-                "value emitter truncated the buffer below its starting length",
-            ));
-        }
-        Ok(())
+        let mut writer = EmitWriter::new(out);
+        self.emit_nested(&mut writer)
+    }
+
+    /// Append this value inside an existing emission transaction.
+    ///
+    /// Container implementations must use this method, rather than
+    /// [`Emitable::emit`], when emitting child `Emitable` values from their
+    /// `emit_value` implementation. Nested transactions only save and restore
+    /// the current length; they do not copy or allocate.
+    fn emit_nested(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        out.transaction(|out| self.emit_value(out))
     }
 }
 
@@ -94,56 +81,63 @@ pub trait NetlinkMessagePayload: Emitable {
 
 /// A netlink attribute.
 ///
-/// Implementations append only the attribute *value* to `out`; the provided
-/// [`Nla::emit`] method reserves the attribute header, writes the length,
-/// type and flag bits, adds alignment padding, and rolls back on error.
-/// Implementations must return an [`EncodeError`] instead of panicking on
-/// invalid input.
+/// Implementations append only the attribute *value* to the writer; the
+/// provided [`Nla::emit`] method reserves the attribute header, writes the
+/// length, type and flag bits, adds alignment padding, and rolls back on
+/// error. Implementations must return an [`EncodeError`] instead of panicking
+/// on invalid input.
 ///
-/// Implementers should use [`Nla::emit`] rather than write the attribute
-/// header themselves, so that the length validation and rollback are
-/// retained. [`Nla::emit`] rolls back `out` on error; as long as
-/// [`Nla::emit_value`] only appends, a failed emission leaves `out` in its
-/// original state.
+/// Implementers should use [`Nla::emit`] or [`Nla::emit_nested`] rather than
+/// write the attribute header themselves, so that the length validation and
+/// rollback are retained.
 pub trait Nla {
-    /// Append the attribute value to `out`.
+    /// Append the attribute value through the transactional writer.
     ///
-    /// The value is appended without any NLA header or padding. Nested
-    /// attributes should be appended with [`Emitable::emit`]. Implementations
-    /// must only append bytes: they must not truncate or overwrite bytes
-    /// already present in `out`. Rollback on error is handled by
-    /// [`Nla::emit`], so `emit_value` implementations do not need to
-    /// restore `out` themselves.
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError>;
+    /// The value is appended without any NLA header or padding. Child
+    /// `Emitable` values must be emitted with [`Emitable::emit_nested`], and
+    /// child attributes with [`Nla::emit_nested`]. Implementations must only
+    /// append bytes through the writer.
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError>;
 
-    /// Return the attribute type word.
+    /// Return the raw attribute type word, including flag bits.
     ///
-    /// Implementations should include the [`NLA_F_NESTED`] and/or
-    /// [`NLA_F_NET_BYTEORDER`] flag bits when those flags apply.
-    /// [`Nla::is_nested`] and [`Nla::is_network_byteorder`] derive their
-    /// default results from these bits, and [`Nla::emit`] re-adds them to
-    /// the emitted type field.
-    ///
-    /// Implementations that prefer to return only the attribute type may
-    /// override those flag methods instead. Callers that need the bare
-    /// attribute type can mask the result with
-    /// [`NLA_TYPE_MASK`](crate::NLA_TYPE_MASK).
+    /// Implementations should include [`NLA_F_NESTED`] and/or
+    /// [`NLA_F_NET_BYTEORDER`] when those flags apply. The default
+    /// [`Nla::is_nested`] and [`Nla::is_network_byteorder`] methods derive
+    /// their results from these bits. Use [`Nla::kind_bare`] when only the
+    /// attribute type is needed.
     fn kind(&self) -> u16;
+
+    /// Return the attribute type without flag bits.
+    ///
+    /// This is equivalent to masking [`Nla::kind`] with [`NLA_TYPE_MASK`].
+    #[inline]
+    fn kind_bare(&self) -> u16 {
+        self.kind() & NLA_TYPE_MASK
+    }
 
     /// Append this attribute, including its header and padding, to `out`.
     ///
-    /// This validates the 16-bit attribute length and restores `out` to its
-    /// original length on error. Implementations that override this method
-    /// must keep equivalent validation and rollback behavior.
+    /// This is the public entry point. It creates an [`EmitWriter`] and runs
+    /// one transaction.
     fn emit(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        let start = out.len();
+        let mut writer = EmitWriter::new(out);
+        self.emit_nested(&mut writer)
+    }
 
-        emit_with_rollback(out, |out| {
+    /// Append this attribute inside an existing emission transaction.
+    ///
+    /// Container implementations must use this method when emitting child
+    /// attributes from their `emit_value` implementation. The attribute
+    /// header is backpatched only inside this transaction frame.
+    fn emit_nested(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        out.transaction(|out| {
+            let start = out.len();
             let header_end =
                 start.checked_add(NLA_HEADER_SIZE).ok_or_else(|| {
                     EncodeError::length_overflow("netlink attribute")
                 })?;
-            out.resize(header_end, 0);
+            out.append_zeroed(NLA_HEADER_SIZE);
 
             self.emit_value(out)?;
 
@@ -157,7 +151,7 @@ pub trait Nla {
                 })?;
             let total_len = nla_total_size(value_len).map_err(|_| {
                 EncodeError::nla_value_too_long(
-                    self.kind(),
+                    self.kind_bare(),
                     value_len,
                     NLA_MAX_VALUE_LEN,
                 )
@@ -165,24 +159,23 @@ pub trait Nla {
             let end = start.checked_add(total_len).ok_or_else(|| {
                 EncodeError::length_overflow("netlink attribute")
             })?;
-            out.resize(end, 0);
+            if out.len() < end {
+                out.append_zeroed(end - out.len());
+            }
 
             // NOTE: `nla_total_size(value_len)` returned `Ok` above, which
             // bounds `value_len` to `NLA_MAX_VALUE_LEN`, so this addition and
             // the `u16` cast below cannot overflow.
             let nla_len = NLA_HEADER_SIZE + value_len;
-            let kind = self.kind();
-            let mut attr_type = kind & NLA_TYPE_MASK;
+            let mut attr_type = self.kind_bare();
             if self.is_network_byteorder() {
                 attr_type |= NLA_F_NET_BYTEORDER;
             }
             if self.is_nested() {
                 attr_type |= NLA_F_NESTED;
             }
-            out[start..start + 2]
-                .copy_from_slice(&(nla_len as u16).to_ne_bytes());
-            out[start + 2..header_end]
-                .copy_from_slice(&attr_type.to_ne_bytes());
+            out.patch(start, &(nla_len as u16).to_ne_bytes())?;
+            out.patch(start + 2, &attr_type.to_ne_bytes())?;
             Ok(())
         })
     }
@@ -190,9 +183,8 @@ pub trait Nla {
     /// Return whether this attribute should have [`NLA_F_NESTED`] set.
     ///
     /// The default implementation derives the flag from [`Nla::kind`].
-    /// Implementations should normally return the flag bit from
-    /// [`Nla::kind`]; they may instead override this method when they keep
-    /// [`Nla::kind`] as the bare attribute type.
+    /// Implementations may override this method when they track the flag
+    /// separately from the raw type word.
     #[inline]
     fn is_nested(&self) -> bool {
         (self.kind() & NLA_F_NESTED) != 0
@@ -201,9 +193,8 @@ pub trait Nla {
     /// Return whether this attribute should have [`NLA_F_NET_BYTEORDER`] set.
     ///
     /// The default implementation derives the flag from [`Nla::kind`].
-    /// Implementations should normally return the flag bit from
-    /// [`Nla::kind`]; they may instead override this method when they keep
-    /// [`Nla::kind`] as the bare attribute type.
+    /// Implementations may override this method when they track the flag
+    /// separately from the raw type word.
     #[inline]
     fn is_network_byteorder(&self) -> bool {
         (self.kind() & NLA_F_NET_BYTEORDER) != 0
@@ -247,41 +238,41 @@ where
 mod tests {
     use super::*;
 
-    struct ClearingEmitter;
+    struct PatchingEmitter;
 
-    impl Emitable for ClearingEmitter {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-            out.clear();
-            Ok(())
+    impl Emitable for PatchingEmitter {
+        fn emit_value(
+            &self,
+            out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
+            out.patch(0, &[0xbb])
         }
     }
 
     #[test]
-    fn emit_value_truncating_below_start_is_an_error() {
+    fn emit_value_cannot_patch_an_outer_frame() {
         let mut out = vec![0xaa];
-        let error = ClearingEmitter.emit(&mut out).unwrap_err();
+        let error = PatchingEmitter.emit(&mut out).unwrap_err();
         assert_eq!(error.kind(), EncodeErrorKind::Bug);
+        assert_eq!(out, vec![0xaa]);
     }
 
     #[test]
-    fn emit_with_rollback_preserves_existing_prefix() {
-        let mut out = vec![0xaa];
-        let error = emit_with_rollback(&mut out, |out| {
-            out.extend_from_slice(&[1, 2, 3]);
-            Err(EncodeError::new(
-                EncodeErrorKind::InvalidValue,
-                "emission failed",
-            ))
-        })
-        .unwrap_err();
-        assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
-        assert_eq!(out, vec![0xaa]);
+    fn emit_appends_to_existing_buffer() {
+        struct AppendingEmitter;
 
-        emit_with_rollback(&mut out, |out| {
-            out.push(0xbb);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(out, vec![0xaa, 0xbb]);
+        impl Emitable for AppendingEmitter {
+            fn emit_value(
+                &self,
+                out: &mut EmitWriter<'_>,
+            ) -> Result<(), EncodeError> {
+                out.append(&[0xbb, 0xcc]);
+                Ok(())
+            }
+        }
+
+        let mut out = vec![0xaa];
+        AppendingEmitter.emit(&mut out).unwrap();
+        assert_eq!(out, vec![0xaa, 0xbb, 0xcc]);
     }
 }

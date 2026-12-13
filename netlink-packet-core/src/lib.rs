@@ -37,9 +37,7 @@
 //!
 //! // Create the netlink message, that contains the rtnetlink
 //! // message
-//! let mut header = NetlinkHeader::default();
-//! header.sequence_number = 1;
-//! header.flags = NLM_F_DUMP | NLM_F_REQUEST;
+//! let header = NetlinkHeader::new(NLM_F_DUMP | NLM_F_REQUEST, 1, 0);
 //! let packet = NetlinkMessage::new(
 //!     header,
 //!     NetlinkPayload::from(RouteNetlinkMessage::GetLink(
@@ -113,8 +111,9 @@
 //!
 //! ```rust
 //! use netlink_packet_core::{
-//!     DecodeError, DecodeErrorKind, Emitable, NetlinkDeserializable,
-//!     NetlinkHeader, NetlinkMessage, NetlinkMessagePayload, NetlinkPayload,
+//!     DecodeError, DecodeErrorKind, Emitable, EmitWriter,
+//!     NetlinkDeserializable, NetlinkHeader, NetlinkMessage,
+//!     NetlinkMessagePayload,
 //! };
 //!
 //! // PingPongMessage represent the messages for the "ping-pong" netlink
@@ -153,11 +152,11 @@
 //! impl Emitable for PingPongMessage {
 //!     fn emit_value(
 //!         &self,
-//!         buffer: &mut Vec<u8>,
+//!         buffer: &mut EmitWriter<'_>,
 //!     ) -> Result<(), netlink_packet_core::EncodeError> {
 //!         match self {
 //!             PingPongMessage::Ping(vec) | PingPongMessage::Pong(vec) => {
-//!                 buffer.extend_from_slice(vec);
+//!                 buffer.append(vec);
 //!             }
 //!         }
 //!         Ok(())
@@ -173,15 +172,8 @@
 //!     }
 //! }
 //!
-//! // It can be convenient to be able to create a NetlinkMessage directly
-//! // from a PingPongMessage. Since NetlinkMessage<T> already implements
-//! // From<NetlinkPayload<T>>, we just need to implement
-//! // From<NetlinkPayload<PingPongMessage>> for this to work.
-//! impl From<PingPongMessage> for NetlinkPayload<PingPongMessage> {
-//!     fn from(message: PingPongMessage) -> Self {
-//!         NetlinkPayload::InnerMessage(message)
-//!     }
-//! }
+//! // NetlinkMessage<T> can be created from any `T: NetlinkMessagePayload`
+//! // because `NetlinkPayload<T>` implements `From<T>`.
 //!
 //! fn main() {
 //!     let ping_pong_message = PingPongMessage::Ping(vec![0, 1, 2, 3]);
@@ -216,8 +208,10 @@ mod buffer;
 mod constants;
 mod default;
 mod done;
+mod emit;
 mod error;
 mod header;
+mod ip;
 mod mac;
 mod message;
 mod nla;
@@ -234,11 +228,13 @@ pub use self::constants::{
 };
 pub use self::default::DefaultMessage;
 pub use self::done::{DoneBuffer, DoneMessage};
+pub use self::emit::{EmitSink, EmitWriter};
 pub use self::error::{
     DecodeError, DecodeErrorKind, EncodeError, EncodeErrorKind, ErrorBuffer,
     ErrorContext, ErrorMessage, ExtendedAckAttribute,
 };
 pub use self::header::NetlinkHeader;
+pub use self::ip::IpProtocol;
 pub use self::mac::EthernetProtocol;
 pub use self::message::NetlinkMessage;
 pub use self::nla::{

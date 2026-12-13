@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{
-    append_u16, append_u32, DecodeError, Emitable, EncodeError, NetlinkBuffer,
-    Parseable,
+    append_u16, append_u32, DecodeError, EmitWriter, Emitable, EncodeError,
+    NetlinkBuffer, Parseable,
 };
 
 /// A Netlink header representation. A netlink header has the following
@@ -53,10 +53,47 @@ pub struct NetlinkHeader {
 impl NetlinkHeader {
     /// Length of the netlink header in bytes.
     pub const LEN: usize = crate::buffer::NETLINK_HEADER_LEN;
+
+    /// Create a header for an outbound
+    /// [`NetlinkMessage`](crate::NetlinkMessage).
+    ///
+    /// `length` and `message_type` are derived from the encoded payload when
+    /// the message is emitted, so they are initialized to zero here. Emit the
+    /// header on its own only when it was built with
+    /// [`NetlinkHeader::from_wire`].
+    pub const fn new(
+        flags: u16,
+        sequence_number: u32,
+        port_number: u32,
+    ) -> Self {
+        Self::from_wire(0, 0, flags, sequence_number, port_number)
+    }
+
+    /// Create a netlink header from all of its wire fields.
+    ///
+    /// Emitting this header directly writes every field verbatim. When the
+    /// header is used in a [`NetlinkMessage`](crate::NetlinkMessage), message
+    /// emission recomputes `length` and `message_type` from the payload and
+    /// leaves this header unchanged.
+    pub const fn from_wire(
+        length: u32,
+        message_type: u16,
+        flags: u16,
+        sequence_number: u32,
+        port_number: u32,
+    ) -> Self {
+        Self {
+            length,
+            message_type,
+            flags,
+            sequence_number,
+            port_number,
+        }
+    }
 }
 
 impl Emitable for NetlinkHeader {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         append_u32(out, self.length);
         append_u16(out, self.message_type);
         append_u16(out, self.flags);
@@ -66,8 +103,8 @@ impl Emitable for NetlinkHeader {
     }
 }
 
-impl<T: AsRef<[u8]> + ?Sized> Parseable<NetlinkBuffer<&T>> for NetlinkHeader {
-    fn parse(buf: &NetlinkBuffer<&T>) -> Result<NetlinkHeader, DecodeError> {
+impl<T: AsRef<[u8]>> Parseable<NetlinkBuffer<T>> for NetlinkHeader {
+    fn parse(buf: &NetlinkBuffer<T>) -> Result<NetlinkHeader, DecodeError> {
         Ok(NetlinkHeader {
             length: buf.length(),
             message_type: buf.message_type(),
@@ -114,17 +151,38 @@ mod tests {
     }
 
     #[test]
+    fn repr_parse_owned_buffer() {
+        let repr = NetlinkHeader::parse(
+            &NetlinkBuffer::new(IP_LINK_SHOW_PKT.to_vec()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(repr.length, 40);
+        assert_eq!(repr.message_type, RTM_GETLINK);
+    }
+
+    #[test]
     fn repr_emit() {
-        let repr = NetlinkHeader {
-            length: 40,
-            message_type: RTM_GETLINK,
-            sequence_number: 1_526_271_540,
-            flags: NLM_F_ROOT | NLM_F_REQUEST | NLM_F_MATCH,
-            port_number: 0,
-        };
+        let repr = NetlinkHeader::from_wire(
+            40,
+            RTM_GETLINK,
+            NLM_F_ROOT | NLM_F_REQUEST | NLM_F_MATCH,
+            1_526_271_540,
+            0,
+        );
         let mut buf = Vec::new();
         repr.emit(&mut buf).unwrap();
         assert_eq!(buf.len(), 16);
         assert_eq!(&buf[..], &IP_LINK_SHOW_PKT[..16]);
+    }
+
+    #[test]
+    fn new_only_sets_message_metadata() {
+        let flags = NLM_F_ROOT | NLM_F_REQUEST | NLM_F_MATCH;
+        let repr = NetlinkHeader::new(flags, 1_526_271_540, 7);
+        assert_eq!(repr.length, 0);
+        assert_eq!(repr.message_type, 0);
+        assert_eq!(repr.flags, flags);
+        assert_eq!(repr.sequence_number, 1_526_271_540);
+        assert_eq!(repr.port_number, 7);
     }
 }

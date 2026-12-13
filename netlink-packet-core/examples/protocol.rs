@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use netlink_packet_core::{
-    DecodeError, DecodeErrorKind, Emitable, EncodeError, NetlinkDeserializable,
-    NetlinkHeader, NetlinkMessage, NetlinkMessagePayload, NetlinkPayload,
+    DecodeError, DecodeErrorKind, EmitWriter, Emitable, EncodeError,
+    NetlinkDeserializable, NetlinkHeader, NetlinkMessage,
+    NetlinkMessagePayload,
 };
 
 // PingPongMessage represent the messages for the "ping-pong" netlink
@@ -39,10 +40,13 @@ impl NetlinkDeserializable for PingPongMessage {
 // Emitable provides the wire bytes; NetlinkMessagePayload provides the message
 // type used in the netlink header.
 impl Emitable for PingPongMessage {
-    fn emit_value(&self, buffer: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(
+        &self,
+        buffer: &mut EmitWriter<'_>,
+    ) -> Result<(), EncodeError> {
         match self {
             PingPongMessage::Ping(vec) | PingPongMessage::Pong(vec) => {
-                buffer.extend_from_slice(vec);
+                buffer.append(vec);
             }
         }
         Ok(())
@@ -58,16 +62,8 @@ impl NetlinkMessagePayload for PingPongMessage {
     }
 }
 
-// It can be convenient to be able to create a NetlinkMessage directly
-// from a PingPongMessage. Since NetlinkMessage<T> already implements
-// From<NetlinkPayload<T>>, we just need to implement
-// From<NetlinkPayload<PingPongMessage>> for this to work.
-impl From<PingPongMessage> for NetlinkPayload<PingPongMessage> {
-    fn from(message: PingPongMessage) -> Self {
-        NetlinkPayload::InnerMessage(message)
-    }
-}
-
+// NetlinkMessage<T> can be created from any `T: NetlinkMessagePayload`
+// because `NetlinkPayload<T>` implements `From<T>`.
 fn main() {
     let ping_pong_message = PingPongMessage::Ping(vec![0, 1, 2, 3]);
     let packet = NetlinkMessage::from(ping_pong_message);

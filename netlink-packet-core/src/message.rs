@@ -5,12 +5,11 @@ use std::fmt::Debug;
 use crate::{
     append_bytes,
     buffer::NETLINK_HEADER_LEN,
-    done::DONE_HEADER_LEN,
     payload::{NLMSG_DONE, NLMSG_ERROR, NLMSG_NOOP, NLMSG_OVERRUN},
-    DecodeError, DoneBuffer, DoneMessage, Emitable, EncodeError,
+    DecodeError, DoneBuffer, DoneMessage, EmitWriter, Emitable, EncodeError,
     EncodeErrorKind, ErrorBuffer, ErrorContext, ErrorMessage, NetlinkBuffer,
     NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload,
-    NetlinkPayload, Parseable,
+    NetlinkPayload, Parseable, NLM_F_ACK_TLVS, NLM_F_CAPPED,
 };
 
 /// Represent a netlink message.
@@ -19,7 +18,12 @@ use crate::{
 /// header written to the output gets its `length` from the number of bytes
 /// emitted and its `message_type` from `self.payload.message_type()`. They are
 /// not taken from `self.header`, which is left unchanged by emission. Emit a
-/// [`NetlinkHeader`] directly instead to write its fields verbatim.
+/// [`NetlinkHeader`] built with [`NetlinkHeader::from_wire`] directly instead
+/// to write its fields verbatim.
+///
+/// If the payload contains extended ACK attributes, emission also sets
+/// [`NLM_F_ACK_TLVS`] in the emitted header, even when `self.header.flags`
+/// does not contain it. `self.header` is not modified.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub struct NetlinkMessage<I> {
@@ -30,7 +34,10 @@ pub struct NetlinkMessage<I> {
 }
 
 impl<I> NetlinkMessage<I> {
-    /// Create a new netlink message from the given header and payload
+    /// Create a new netlink message from the given header and payload.
+    ///
+    /// For an outbound message, construct the header with
+    /// [`NetlinkHeader::new`].
     pub fn new(header: NetlinkHeader, payload: NetlinkPayload<I>) -> Self {
         NetlinkMessage { header, payload }
     }
@@ -51,38 +58,31 @@ where
     /// determine the datagram length, and wants to avoid validating it a
     /// second time. [`deserialize`](Self::deserialize) is the byte-slice
     /// convenience wrapper.
-    pub fn parse_buffer<B>(
-        buffer: &NetlinkBuffer<&B>,
+    pub fn parse_buffer<T>(
+        buffer: &NetlinkBuffer<T>,
     ) -> Result<Self, DecodeError>
     where
-        B: AsRef<[u8]> + ?Sized,
+        T: AsRef<[u8]>,
     {
         use self::NetlinkPayload::*;
 
         let header =
-            <NetlinkHeader as Parseable<NetlinkBuffer<&B>>>::parse(buffer)
+            <NetlinkHeader as Parseable<NetlinkBuffer<T>>>::parse(buffer)
                 .context("failed parsing NetlinkHeader")?;
 
         let bytes = buffer.payload();
         let payload = match header.message_type {
             NLMSG_ERROR => {
-                let msg = ErrorBuffer::new_with_flags(&bytes, header.flags)
+                let msg = ErrorBuffer::new(&bytes, header.flags)
                     .and_then(|buf| ErrorMessage::parse(&buf))
                     .context("failed parsing NLMSG_ERROR")?;
                 Error(msg)
             }
             NLMSG_NOOP => Noop,
             NLMSG_DONE => {
-                // Linux kernel allows zero sized of NLMSG_DONE
-                let msg = if bytes.is_empty() {
-                    DoneBuffer::new(&[0u8; DONE_HEADER_LEN])
-                        .and_then(|buf| DoneMessage::parse(&buf))
-                        .context("failed to parse NLMSG_DONE")?
-                } else {
-                    DoneBuffer::new(&bytes)
-                        .and_then(|buf| DoneMessage::parse(&buf))
-                        .context("failed to parse NLMSG_DONE")?
-                };
+                let msg = DoneBuffer::new(&bytes)
+                    .and_then(|buf| DoneMessage::parse(&buf))
+                    .context("failed to parse NLMSG_DONE")?;
                 Done(msg)
             }
             NLMSG_OVERRUN => Overrun(bytes.to_vec()),
@@ -110,12 +110,12 @@ where
     }
 }
 
-impl<B, I> Parseable<NetlinkBuffer<&B>> for NetlinkMessage<I>
+impl<T, I> Parseable<NetlinkBuffer<T>> for NetlinkMessage<I>
 where
-    B: AsRef<[u8]> + ?Sized,
+    T: AsRef<[u8]>,
     I: NetlinkDeserializable,
 {
-    fn parse(buf: &NetlinkBuffer<&B>) -> Result<Self, DecodeError> {
+    fn parse(buf: &NetlinkBuffer<T>) -> Result<Self, DecodeError> {
         Self::parse_buffer(buf)
     }
 }
@@ -124,22 +124,34 @@ impl<I> Emitable for NetlinkMessage<I>
 where
     I: NetlinkMessagePayload,
 {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         use self::NetlinkPayload::*;
 
         let start = out.len();
         let message_type = self.payload.message_type();
+        let flags = if self.payload.has_extended_ack() {
+            self.header.flags | NLM_F_ACK_TLVS
+        } else {
+            self.header.flags
+        };
         let header_end = start
             .checked_add(NETLINK_HEADER_LEN)
             .ok_or_else(|| EncodeError::length_overflow("netlink message"))?;
-        out.resize(header_end, 0);
+        out.append_zeroed(header_end - start);
 
         match &self.payload {
             Noop => {}
-            Done(msg) => msg.emit(out)?,
+            Done(msg) => msg.emit_nested(out)?,
             Overrun(bytes) => append_bytes(out, bytes),
-            Error(msg) => msg.emit(out)?,
-            InnerMessage(msg) => msg.emit(out)?,
+            Error(msg) => {
+                if flags & NLM_F_ACK_TLVS != 0 {
+                    msg.validate_original_request_for_extended_ack(
+                        self.header.flags & NLM_F_CAPPED != 0,
+                    )?;
+                }
+                msg.emit_nested(out)?
+            }
+            InnerMessage(msg) => msg.emit_nested(out)?,
         }
 
         if out.len() < header_end {
@@ -158,14 +170,11 @@ where
             ));
         }
 
-        out[start..start + 4].copy_from_slice(&(total as u32).to_ne_bytes());
-        out[start + 4..start + 6].copy_from_slice(&message_type.to_ne_bytes());
-        out[start + 6..start + 8]
-            .copy_from_slice(&self.header.flags.to_ne_bytes());
-        out[start + 8..start + 12]
-            .copy_from_slice(&self.header.sequence_number.to_ne_bytes());
-        out[start + 12..header_end]
-            .copy_from_slice(&self.header.port_number.to_ne_bytes());
+        out.patch(start, &(total as u32).to_ne_bytes())?;
+        out.patch(start + 4, &message_type.to_ne_bytes())?;
+        out.patch(start + 6, &flags.to_ne_bytes())?;
+        out.patch(start + 8, &self.header.sequence_number.to_ne_bytes())?;
+        out.patch(start + 12, &self.header.port_number.to_ne_bytes())?;
         Ok(())
     }
 }
@@ -188,19 +197,28 @@ where
 mod tests {
     use super::*;
 
-    use std::mem::size_of;
-
     fn emit<T: Emitable>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
         value.emit(&mut out).unwrap();
         out
     }
 
+    fn embedded_request(payload: &[u8]) -> Vec<u8> {
+        let mut request = vec![0u8; NETLINK_HEADER_LEN];
+        let len = (NETLINK_HEADER_LEN + payload.len()) as u32;
+        request[..4].copy_from_slice(&len.to_ne_bytes());
+        request.extend_from_slice(payload);
+        request
+    }
+
     #[derive(Clone, Debug, Default, PartialEq)]
     struct FakeNetlinkInnerMessage;
 
     impl Emitable for FakeNetlinkInnerMessage {
-        fn emit_value(&self, _out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            _out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             unimplemented!("unused by tests")
         }
     }
@@ -228,7 +246,10 @@ mod tests {
     struct FailingDeserializeMessage;
 
     impl Emitable for FailingDeserializeMessage {
-        fn emit_value(&self, _out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            _out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             Ok(())
         }
     }
@@ -255,7 +276,10 @@ mod tests {
     struct FailingInnerMessage;
 
     impl Emitable for FailingInnerMessage {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             out.extend_from_slice(&[1, 2, 3]);
             Err(EncodeError::new(
                 EncodeErrorKind::Bug,
@@ -271,17 +295,18 @@ mod tests {
     }
 
     #[derive(Clone, Debug, Default, PartialEq)]
-    struct TruncatingInnerMessage;
+    struct PatchingInnerMessage;
 
-    impl Emitable for TruncatingInnerMessage {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-            let len = out.len();
-            out.truncate(len.saturating_sub(4));
-            Ok(())
+    impl Emitable for PatchingInnerMessage {
+        fn emit_value(
+            &self,
+            out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
+            out.patch(0, &[0xbb])
         }
     }
 
-    impl NetlinkMessagePayload for TruncatingInnerMessage {
+    impl NetlinkMessagePayload for PatchingInnerMessage {
         fn message_type(&self) -> u16 {
             TEST_MESSAGE_TYPE
         }
@@ -289,10 +314,12 @@ mod tests {
 
     #[test]
     fn test_done() {
+        use crate::ExtendedAckAttribute;
+
         let header = NetlinkHeader::default();
         let done_msg = DoneMessage {
             code: 0,
-            extended_ack: vec![6, 7, 8, 9],
+            extended_ack: vec![ExtendedAckAttribute::Cookie(vec![6, 7, 8, 9])],
         };
         let mut want = NetlinkMessage::new(
             header,
@@ -300,20 +327,71 @@ mod tests {
         );
 
         let buf = emit(&want);
-        assert_eq!(
-            buf.len(),
-            NETLINK_HEADER_LEN + size_of::<i32>() + done_msg.extended_ack.len()
-        );
+        assert_eq!(buf.len(), NETLINK_HEADER_LEN + emit(&done_msg).len());
 
         let done_buf = DoneBuffer::new(&buf[NETLINK_HEADER_LEN..]).unwrap();
         assert_eq!(done_buf.code(), done_msg.code);
-        assert_eq!(done_buf.extended_ack(), &done_msg.extended_ack);
+        assert_eq!(
+            done_buf.extended_ack(),
+            emit(&done_msg.extended_ack).as_slice()
+        );
 
         let got =
             NetlinkMessage::parse(&NetlinkBuffer::new(&buf).unwrap()).unwrap();
+        assert_eq!(got.header.flags, NLM_F_ACK_TLVS);
         want.header.length = buf.len() as u32;
         want.header.message_type = NLMSG_DONE;
+        want.header.flags = NLM_F_ACK_TLVS;
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn parse_buffer_accepts_owned_netlink_buffer() {
+        let sequence_number = 42;
+        let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
+            NetlinkHeader {
+                sequence_number,
+                ..Default::default()
+            },
+            NetlinkPayload::Noop,
+        );
+        let bytes = emit(&msg);
+        let buffer = NetlinkBuffer::new(bytes.clone()).unwrap();
+
+        let got =
+            NetlinkMessage::<FakeNetlinkInnerMessage>::parse_buffer(&buffer)
+                .unwrap();
+        assert_eq!(got.header.length, bytes.len() as u32);
+        assert_eq!(got.header.sequence_number, sequence_number);
+        assert_eq!(got.payload, NetlinkPayload::Noop);
+    }
+
+    #[test]
+    fn done_with_extended_ack_preserves_flags() {
+        use crate::{ExtendedAckAttribute, NLM_F_MULTIPART};
+
+        let flags = NLM_F_ACK_TLVS | NLM_F_MULTIPART;
+        let done_msg = DoneMessage {
+            code: -22,
+            extended_ack: vec![ExtendedAckAttribute::Msg("oops".into())],
+        };
+        let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
+            NetlinkHeader {
+                flags,
+                ..Default::default()
+            },
+            NetlinkPayload::Done(done_msg.clone()),
+        );
+
+        let buf = emit(&msg);
+        let got = NetlinkMessage::<FakeNetlinkInnerMessage>::deserialize(&buf)
+            .unwrap();
+        assert_eq!(got.header.flags, flags);
+        assert_eq!(msg.header.flags, flags);
+        match got.payload {
+            NetlinkPayload::Done(done) => assert_eq!(done, done_msg),
+            payload => panic!("unexpected payload: {payload:?}"),
+        }
     }
 
     #[test]
@@ -362,13 +440,7 @@ mod tests {
 
     #[test]
     fn emit_computes_header() {
-        let header = NetlinkHeader {
-            length: 1234,
-            message_type: 5678,
-            flags: 0x0001,
-            sequence_number: 42,
-            port_number: 7,
-        };
+        let header = NetlinkHeader::new(0x0001, 42, 7);
         let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
             header,
             NetlinkPayload::Noop,
@@ -414,10 +486,10 @@ mod tests {
     }
 
     #[test]
-    fn inner_message_truncation_is_an_error() {
-        let msg = NetlinkMessage::<TruncatingInnerMessage>::new(
+    fn inner_message_cannot_patch_message_header() {
+        let msg = NetlinkMessage::<PatchingInnerMessage>::new(
             NetlinkHeader::default(),
-            NetlinkPayload::InnerMessage(TruncatingInnerMessage),
+            NetlinkPayload::InnerMessage(PatchingInnerMessage),
         );
 
         let mut out = vec![0xaa, 0xbb];
@@ -460,7 +532,7 @@ mod tests {
             },
             NetlinkPayload::Error(ErrorMessage {
                 code: -22,
-                header: request,
+                original_request: request,
                 extended_ack: attributes.clone(),
             }),
         );
@@ -468,6 +540,7 @@ mod tests {
         let buf = emit(&msg);
         let got = NetlinkMessage::<FakeNetlinkInnerMessage>::deserialize(&buf)
             .unwrap();
+        assert_eq!(got.header.flags, NLM_F_ACK_TLVS | NLM_F_CAPPED);
         match got.payload {
             NetlinkPayload::Error(error) => {
                 assert_eq!(error.extended_ack, attributes);
@@ -475,6 +548,79 @@ mod tests {
             }
             payload => panic!("unexpected payload: {payload:?}"),
         }
+    }
+
+    #[test]
+    fn error_with_extended_ack_sets_ack_tlvs_when_unflagged() {
+        use crate::{ExtendedAckAttribute, NLM_F_MULTIPART};
+
+        let request = embedded_request(&[]);
+        let attributes =
+            vec![ExtendedAckAttribute::Msg("bad attribute".into())];
+        let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
+            NetlinkHeader {
+                flags: NLM_F_MULTIPART,
+                ..Default::default()
+            },
+            NetlinkPayload::Error(ErrorMessage {
+                code: -22,
+                original_request: request.clone(),
+                extended_ack: attributes.clone(),
+            }),
+        );
+
+        let buf = emit(&msg);
+        let got = NetlinkMessage::<FakeNetlinkInnerMessage>::deserialize(&buf)
+            .unwrap();
+        assert_eq!(got.header.flags, NLM_F_ACK_TLVS | NLM_F_MULTIPART);
+        assert_eq!(msg.header.flags, NLM_F_MULTIPART);
+        match got.payload {
+            NetlinkPayload::Error(error) => {
+                assert_eq!(error.original_request, request);
+                assert_eq!(error.extended_ack, attributes);
+            }
+            payload => panic!("unexpected payload: {payload:?}"),
+        }
+    }
+
+    #[test]
+    fn error_with_extended_ack_requires_original_request() {
+        use crate::ExtendedAckAttribute;
+
+        let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
+            NetlinkHeader::default(),
+            NetlinkPayload::Error(ErrorMessage::new(
+                -22,
+                Vec::new(),
+                vec![ExtendedAckAttribute::Msg("oops".into())],
+            )),
+        );
+
+        let mut out = vec![0xaa];
+        let error = msg.emit(&mut out).unwrap_err();
+        assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
+        assert_eq!(out, vec![0xaa]);
+    }
+
+    #[test]
+    fn non_capped_error_rejects_header_only_original_request() {
+        use crate::ExtendedAckAttribute;
+
+        let mut original_request = embedded_request(&[]);
+        original_request[..4].copy_from_slice(&28u32.to_ne_bytes());
+        let msg = NetlinkMessage::<FakeNetlinkInnerMessage>::new(
+            NetlinkHeader::default(),
+            NetlinkPayload::Error(ErrorMessage::new(
+                -22,
+                original_request,
+                vec![ExtendedAckAttribute::Msg("oops".into())],
+            )),
+        );
+
+        let mut out = Vec::new();
+        let error = msg.emit(&mut out).unwrap_err();
+        assert_eq!(error.kind(), EncodeErrorKind::InvalidValue);
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -534,7 +680,7 @@ mod tests {
         match &got.payload {
             NetlinkPayload::Error(error) => {
                 assert_eq!(error.code, -22);
-                assert_eq!(error.header, expected_request);
+                assert_eq!(error.original_request, expected_request);
                 assert_eq!(error.extended_ack, expected_ack);
                 assert_eq!(
                     error.extended_ack_message(),
@@ -555,7 +701,7 @@ mod tests {
         let header = NetlinkHeader::default();
         let error_msg = ErrorMessage {
             code: error_code,
-            header: vec![],
+            original_request: vec![],
             extended_ack: vec![],
         };
         let mut want = NetlinkMessage::new(
@@ -566,7 +712,8 @@ mod tests {
         let buf = emit(&want);
         assert_eq!(buf.len(), NETLINK_HEADER_LEN + emit(&error_msg).len());
 
-        let error_buf = ErrorBuffer::new(&buf[NETLINK_HEADER_LEN..]).unwrap();
+        let error_buf =
+            ErrorBuffer::new(&buf[NETLINK_HEADER_LEN..], 0).unwrap();
         assert_eq!(error_buf.code(), error_msg.code);
 
         let got =

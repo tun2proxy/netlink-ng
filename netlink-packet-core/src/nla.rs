@@ -3,7 +3,7 @@
 use crate::{
     append_bytes,
     traits::{Emitable, Nla, Parseable, ParseableParametrized},
-    DecodeError, EncodeError,
+    DecodeError, EmitWriter, EncodeError,
 };
 
 /// Identify the bits that represent the "nested" flag of a netlink attribute.
@@ -78,9 +78,10 @@ struct NlaHeader {
 /// `set_length()`, `set_nested_flag()`, `set_network_byte_order_flag()`) was
 /// removed. Build attributes with [`Nla::emit`] instead. `into_inner()` and
 /// `inner()` were also removed: use [`NlaBuffer::value`] for the payload and
-/// the header getters (`length()`, `kind()`, `nested_flag()`,
-/// `network_byte_order_flag()`) for the header. `check_buffer_length()` was
-/// folded into [`NlaBuffer::new`], which is now the fallible constructor.
+/// the header getters (`length()`, `kind()`, `kind_bare()`,
+/// `is_nested()`, `is_network_byteorder()`) for the header.
+/// `check_buffer_length()` was folded into [`NlaBuffer::new`], which is now the
+/// fallible constructor.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[non_exhaustive]
 pub struct NlaBuffer<'a> {
@@ -146,16 +147,23 @@ impl<'a> NlaBuffer<'a> {
         Ok(NlaBuffer { header, value })
     }
 
-    /// Return the `type` field, without the flag bits.
+    /// Return the raw `type` field, including flag bits.
+    ///
+    /// Use [`NlaBuffer::kind_bare`] when only the attribute type is needed.
     pub fn kind(&self) -> u16 {
+        self.header.kind
+    }
+
+    /// Return the `type` field without the flag bits.
+    pub fn kind_bare(&self) -> u16 {
         self.header.kind & NLA_TYPE_MASK
     }
 
-    pub fn nested_flag(&self) -> bool {
+    pub fn is_nested(&self) -> bool {
         (self.header.kind & NLA_F_NESTED) != 0
     }
 
-    pub fn network_byte_order_flag(&self) -> bool {
+    pub fn is_network_byteorder(&self) -> bool {
         (self.header.kind & NLA_F_NET_BYTEORDER) != 0
     }
 
@@ -181,7 +189,7 @@ impl<'a> NlaBuffer<'a> {
     ///
     /// This is intended for nested attributes. The [`NLA_F_NESTED`] flag is
     /// not required because some producers omit it; use
-    /// [`NlaBuffer::nested_flag`] when the caller needs to check it.
+    /// [`NlaBuffer::is_nested`] when the caller needs to check it.
     ///
     /// The attribute list is validated once up front, so the iterator yields
     /// `NlaBuffer` values directly.
@@ -200,17 +208,13 @@ impl<'a> NlaBuffer<'a> {
     /// parsing state shared across children: `f` may capture mutable state.
     /// For plain lists, implement [`Parseable`] for the element type and use
     /// `Vec<T>` directly.
-    pub fn parse_nlas_with<T, F>(&self, mut f: F) -> Result<Vec<T>, DecodeError>
+    ///
+    /// This is a convenience wrapper around [`NlasIterator::parse_with`].
+    pub fn parse_nlas_with<T, F>(&self, f: F) -> Result<Vec<T>, DecodeError>
     where
         F: FnMut(NlaBuffer<'a>) -> Result<Option<T>, DecodeError>,
     {
-        let mut out = Vec::new();
-        for nla in self.nlas()? {
-            if let Some(item) = f(nla)? {
-                out.push(item);
-            }
-        }
-        Ok(out)
+        self.nlas()?.parse_with(f)
     }
 }
 
@@ -233,7 +237,7 @@ impl DefaultNla {
 }
 
 impl Nla for DefaultNla {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         append_bytes(out, &self.value);
         Ok(())
     }
@@ -241,50 +245,52 @@ impl Nla for DefaultNla {
     fn kind(&self) -> u16 {
         self.kind
     }
+
+    fn kind_bare(&self) -> u16 {
+        self.kind & NLA_TYPE_MASK
+    }
+
+    fn is_nested(&self) -> bool {
+        (self.kind & NLA_F_NESTED) != 0
+    }
+
+    fn is_network_byteorder(&self) -> bool {
+        (self.kind & NLA_F_NET_BYTEORDER) != 0
+    }
 }
 
 impl<'a> Parseable<NlaBuffer<'a>> for DefaultNla {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
-        let mut kind = buf.kind();
-
-        if buf.network_byte_order_flag() {
-            kind |= NLA_F_NET_BYTEORDER;
-        }
-
-        if buf.nested_flag() {
-            kind |= NLA_F_NESTED;
-        }
-
         Ok(DefaultNla {
-            kind,
+            kind: buf.kind(),
             value: buf.value().to_vec(),
         })
     }
 }
 
 impl<T: Nla> Emitable for [T] {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         for nla in self {
-            nla.emit(out)?;
+            nla.emit_nested(out)?;
         }
         Ok(())
     }
 }
 
 impl<T: Nla> Emitable for &[T] {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         <[T] as Emitable>::emit_value(*self, out)
     }
 }
 
 impl<T: Nla> Emitable for Vec<T> {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         <[T] as Emitable>::emit_value(self.as_slice(), out)
     }
 }
 
 impl<T: Nla, const N: usize> Emitable for [T; N] {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         <[T] as Emitable>::emit_value(self.as_slice(), out)
     }
 }
@@ -331,6 +337,30 @@ impl<'a> NlasIterator<'a> {
             position: 0,
             buffer,
         })
+    }
+
+    /// Parse each attribute with `f`, skipping attributes for which `f`
+    /// returns `Ok(None)`.
+    ///
+    /// This is the raw-byte counterpart of
+    /// [`NlaBuffer::parse_nlas_with`]. It is useful for message bodies and
+    /// nested values that are not already wrapped in a [`NlaBuffer`]. Use
+    /// this for filtering, per-kind dispatch, or parsing state shared across
+    /// attributes: `f` may capture mutable state.
+    ///
+    /// The attribute list was validated by [`NlasIterator::new`], so this
+    /// only propagates errors returned by `f`.
+    pub fn parse_with<T, F>(self, mut f: F) -> Result<Vec<T>, DecodeError>
+    where
+        F: FnMut(NlaBuffer<'a>) -> Result<Option<T>, DecodeError>,
+    {
+        let mut out = Vec::new();
+        for nla in self {
+            if let Some(item) = f(nla)? {
+                out.push(item);
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -447,8 +477,8 @@ mod tests {
         static TEST_ATTRIBUTE: &[u8] =
             &[0x08, 0x00, 0x06, 0x40, 0x00, 0x00, 0x0e, 0x10];
         let buffer = NlaBuffer::new(TEST_ATTRIBUTE).unwrap();
-        let buffer_is_net = buffer.network_byte_order_flag();
-        let buffer_is_nest = buffer.nested_flag();
+        let buffer_is_net = buffer.is_network_byteorder();
+        let buffer_is_nest = buffer.is_nested();
 
         let nla = DefaultNla::parse(&buffer).unwrap();
         let mut emitted_buffer = Vec::new();
@@ -458,8 +488,8 @@ mod tests {
         let attr_is_nest = Nla::is_nested(&nla);
 
         let emit = NlaBuffer::new(&emitted_buffer).unwrap();
-        let emit_is_net = emit.network_byte_order_flag();
-        let emit_is_nest = emit.nested_flag();
+        let emit_is_net = emit.is_network_byteorder();
+        let emit_is_nest = emit.is_nested();
 
         assert_eq!(
             [buffer_is_net, buffer_is_nest],
@@ -479,13 +509,22 @@ mod tests {
         nla.emit(&mut emitted_buffer).unwrap();
 
         let emit = NlaBuffer::new(&emitted_buffer).unwrap();
-        assert_eq!(emit.kind(), 0x0005);
-        assert!(emit.nested_flag());
-        assert!(emit.network_byte_order_flag());
+        assert_eq!(emit.kind(), kind);
+        assert_eq!(emit.kind_bare(), 0x0005);
+        assert!(emit.is_nested());
+        assert!(emit.is_network_byteorder());
+
+        // `kind()` is the raw wire type word; `kind_bare()` removes the flags.
+        assert_eq!(Nla::kind(&nla), kind);
+        assert_eq!(Nla::kind_bare(&nla), 0x0005);
+        assert_eq!(Nla::kind_bare(&nla), emit.kind_bare());
 
         // The parse -> emit round trip must preserve both flags.
         let reparsed = DefaultNla::parse(&emit).unwrap();
         assert_eq!(Nla::kind(&reparsed), kind);
+        assert_eq!(Nla::kind_bare(&reparsed), 0x0005);
+        assert!(Nla::is_nested(&reparsed));
+        assert!(Nla::is_network_byteorder(&reparsed));
         let mut reemitted_buffer = Vec::new();
         reparsed.emit(&mut reemitted_buffer).unwrap();
         assert_eq!(emitted_buffer, reemitted_buffer);
@@ -560,7 +599,7 @@ mod tests {
             .unwrap();
 
         let nla = NlaBuffer::new(&parent).unwrap();
-        assert!(nla.nested_flag());
+        assert!(nla.is_nested());
 
         let children: Vec<_> = nla.nlas().unwrap().collect();
         assert_eq!(children.len(), 2);
@@ -625,6 +664,30 @@ mod tests {
         assert_eq!(parsed[0].value(), &[0xaa]);
     }
 
+    #[test]
+    fn nlas_iterator_parse_with_filters_and_shares_state() {
+        let mut value = Vec::new();
+        DefaultNla::new(1, vec![0xaa]).emit(&mut value).unwrap();
+        DefaultNla::new(2, vec![0xbb]).emit(&mut value).unwrap();
+
+        let mut seen = 0;
+        let parsed: Vec<DefaultNla> = NlasIterator::new(&value)
+            .unwrap()
+            .parse_with(|child| {
+                seen += 1;
+                if child.kind() == 1 {
+                    Ok(Some(DefaultNla::parse(&child)?))
+                } else {
+                    Ok(None)
+                }
+            })
+            .unwrap();
+
+        assert_eq!(seen, 2);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].value(), &[0xaa]);
+    }
+
     #[derive(Debug, PartialEq, Eq)]
     struct ParamNla(u16);
 
@@ -671,8 +734,8 @@ mod tests {
                 let _ = nla.length();
                 let _ = nla.value_length();
                 let _ = nla.kind();
-                let _ = nla.nested_flag();
-                let _ = nla.network_byte_order_flag();
+                let _ = nla.is_nested();
+                let _ = nla.is_network_byteorder();
                 let _ = nla.value();
             }
         }
@@ -695,8 +758,10 @@ mod tests {
     fn kind_is_not_ambiguous() {
         use crate::*;
 
-        let nla = DefaultNla::new(1, vec![]);
-        assert_eq!(nla.kind(), 1);
+        let kind = NLA_F_NESTED | NLA_F_NET_BYTEORDER | 1;
+        let nla = DefaultNla::new(kind, vec![]);
+        assert_eq!(nla.kind(), kind);
+        assert_eq!(nla.kind_bare(), 1);
     }
 
     #[test]
@@ -710,7 +775,10 @@ mod tests {
     struct FlagOverrideNla;
 
     impl Nla for FlagOverrideNla {
-        fn emit_value(&self, _out: &mut Vec<u8>) -> Result<(), EncodeError> {
+        fn emit_value(
+            &self,
+            _out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
             Ok(())
         }
 
@@ -727,13 +795,14 @@ mod tests {
         }
     }
 
-    struct TruncatingNla;
+    struct PatchingNla;
 
-    impl Nla for TruncatingNla {
-        fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-            let len = out.len();
-            out.truncate(len.saturating_sub(2));
-            Ok(())
+    impl Nla for PatchingNla {
+        fn emit_value(
+            &self,
+            out: &mut EmitWriter<'_>,
+        ) -> Result<(), EncodeError> {
+            out.patch(0, &[0xbb])
         }
 
         fn kind(&self) -> u16 {
@@ -742,9 +811,9 @@ mod tests {
     }
 
     #[test]
-    fn nla_value_truncating_below_header_is_an_error() {
+    fn nla_value_cannot_patch_an_outer_frame() {
         let mut out = vec![0xaa];
-        let error = TruncatingNla.emit(&mut out).unwrap_err();
+        let error = PatchingNla.emit(&mut out).unwrap_err();
         assert_eq!(error.kind(), crate::EncodeErrorKind::Bug);
         assert_eq!(out, vec![0xaa]);
     }
@@ -754,8 +823,8 @@ mod tests {
         let mut out = Vec::new();
         FlagOverrideNla.emit(&mut out).unwrap();
         let nla = NlaBuffer::new(&out).unwrap();
-        assert!(nla.nested_flag());
-        assert!(nla.network_byte_order_flag());
+        assert!(nla.is_nested());
+        assert!(nla.is_network_byteorder());
     }
 
     #[test]

@@ -168,6 +168,19 @@ impl<T: AsRef<[u8]>> NetlinkBuffer<T> {
         total_length - payload_offset
     }
 
+    /// Return a reference to the packet payload.
+    ///
+    /// # Panic
+    ///
+    /// This panic is the underlying storage is too small or if the `length`
+    /// field in the header is set to a value that exceeds the storage
+    /// length (see [`NetlinkBuffer::new`])
+    pub fn payload(&self) -> &[u8] {
+        let range = PAYLOAD.start..self.length() as usize;
+        let data = self.buffer.as_ref();
+        &data[range]
+    }
+
     /// Consume the packet, returning the underlying buffer.
     pub fn into_inner(self) -> T {
         self.buffer
@@ -230,22 +243,6 @@ impl<T: AsRef<[u8]>> NetlinkBuffer<T> {
 }
 
 impl<T: AsRef<[u8]> + AsMut<[u8]>> NetlinkBuffer<T> {
-    /// Return a mutable reference to the underlying buffer
-    pub fn inner_mut(&mut self) -> &mut T {
-        &mut self.buffer
-    }
-
-    /// Set the packet header `length` field
-    ///
-    /// # Panic
-    ///
-    /// This panic is the underlying storage is too small (see
-    /// [`new()`](struct.NetlinkBuffer.html#method.new))
-    pub fn set_length(&mut self, value: u32) {
-        let data = self.buffer.as_mut();
-        data[LENGTH].copy_from_slice(&value.to_ne_bytes())
-    }
-
     /// Set the packet header `message_type` field
     ///
     /// # Panic
@@ -289,25 +286,8 @@ impl<T: AsRef<[u8]> + AsMut<[u8]>> NetlinkBuffer<T> {
         let data = self.buffer.as_mut();
         data[PORT_NUMBER].copy_from_slice(&value.to_ne_bytes())
     }
-}
 
-impl<'a, T: AsRef<[u8]> + ?Sized> NetlinkBuffer<&'a T> {
-    /// Return a pointer to the packet payload.
-    ///
-    /// # Panic
-    ///
-    /// This panic is the underlying storage is too small or if the `length`
-    /// field in the header is set to a value that exceeds the storage
-    /// length (see [`NetlinkBuffer::new`])
-    pub fn payload(&self) -> &'a [u8] {
-        let range = PAYLOAD.start..self.length() as usize;
-        let data = self.buffer.as_ref();
-        &data[range]
-    }
-}
-
-impl<T: AsRef<[u8]> + AsMut<[u8]> + ?Sized> NetlinkBuffer<&mut T> {
-    /// Return a mutable pointer to the payload.
+    /// Return a mutable reference to the payload.
     ///
     /// # Panic
     ///
@@ -364,6 +344,16 @@ mod tests {
     }
 
     #[test]
+    fn owned_buffer_exposes_payload() {
+        let mut packet = NetlinkBuffer::new(IP_LINK_SHOW_PKT.to_vec()).unwrap();
+        assert_eq!(packet.payload(), &IP_LINK_SHOW_PKT[16..]);
+
+        packet.payload_mut()[0] = 0xff;
+        assert_eq!(packet.payload()[0], 0xff);
+        assert_eq!(packet.into_inner()[16], 0xff);
+    }
+
+    #[test]
     fn new_reports_decode_error_kinds() {
         let err =
             NetlinkBuffer::new(vec![0; NETLINK_HEADER_LEN - 1]).unwrap_err();
@@ -384,7 +374,6 @@ mod tests {
         let mut buf = IP_LINK_SHOW_PKT;
         {
             let mut packet = NetlinkBuffer::new(&mut buf[..]).unwrap();
-            packet.set_length(40);
             packet.set_message_type(RTM_GETLINK);
             packet.set_sequence_number(1);
             packet.set_port_number(2);

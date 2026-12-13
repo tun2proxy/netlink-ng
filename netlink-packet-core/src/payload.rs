@@ -24,6 +24,15 @@ pub enum NetlinkPayload<I> {
     InnerMessage(I),
 }
 
+impl<I> From<I> for NetlinkPayload<I>
+where
+    I: NetlinkMessagePayload,
+{
+    fn from(inner_message: I) -> Self {
+        Self::InnerMessage(inner_message)
+    }
+}
+
 impl<I> NetlinkPayload<I>
 where
     I: NetlinkMessagePayload,
@@ -35,6 +44,17 @@ where
             NetlinkPayload::Noop => NLMSG_NOOP,
             NetlinkPayload::Overrun(_) => NLMSG_OVERRUN,
             NetlinkPayload::InnerMessage(message) => message.message_type(),
+        }
+    }
+}
+
+impl<I> NetlinkPayload<I> {
+    /// Return whether this payload carries extended ACK attributes.
+    pub(crate) fn has_extended_ack(&self) -> bool {
+        match self {
+            NetlinkPayload::Done(msg) => !msg.extended_ack.is_empty(),
+            NetlinkPayload::Error(msg) => !msg.extended_ack.is_empty(),
+            _ => false,
         }
     }
 }
