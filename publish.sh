@@ -9,8 +9,8 @@ Usage:
   ./publish.sh <version> --execute
 
 Examples:
-  ./publish.sh 0.26.0 --dry-run
-  ./publish.sh 0.26.0 --execute
+  ./publish.sh 0.25.0 --dry-run
+  ./publish.sh 0.25.0 --execute
 
 Defaults to --dry-run.
 EOF
@@ -83,8 +83,8 @@ cargo test --workspace --all-features
 crates=(
     netlink-packet-core-ng
     netlink-packet-audit-ng
-    netlink-packet-route-ng
     netlink-sys-ng
+    netlink-packet-route-ng
     netlink-proto-ng
     rtnetlink-ng
 )
@@ -92,11 +92,19 @@ crates=(
 for crate in "${crates[@]}"; do
     if [[ "$execute" == true ]]; then
         echo "Publishing $crate $version"
-        cargo publish --package "$crate" --allow-dirty
+        if ! cargo publish --package "$crate" --allow-dirty --registry crates-io; then
+            echo "Checking whether $crate $version is already published..."
+            if cargo info "$crate@$version" --registry crates-io >/dev/null; then
+                echo "$crate $version is already available; skipping. Local changes were not published."
+                continue
+            fi
+            echo "Error: publishing $crate $version failed and its availability could not be confirmed." >&2
+            exit 1
+        fi
 
         echo "Waiting for $crate $version to appear on crates.io..."
         for attempt in {1..30}; do
-            if cargo info "$crate@$version" >/dev/null 2>&1; then
+            if cargo info "$crate@$version" --registry crates-io >/dev/null 2>&1; then
                 echo "$crate $version is available"
                 break
             fi
@@ -113,4 +121,6 @@ for crate in "${crates[@]}"; do
 done
 
 echo "Updated workspace version to $version."
-echo "Commit the version changes before publishing with --execute."
+if [[ "$execute" == false ]]; then
+    echo "Commit the version changes before publishing with --execute."
+fi

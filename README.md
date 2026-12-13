@@ -42,3 +42,15 @@ Run all workspace checks:
 cargo check --workspace --all-targets --all-features
 cargo test --workspace --all-features
 ```
+
+## Publishing
+
+Run `./publish.sh <version> --dry-run` to update the workspace version, run
+checks, and check the package file lists. Commit the version changes, then run
+`./publish.sh <version> --execute` to publish in dependency order. The dry run
+does not verify that unpublished dependencies are available on crates.io.
+
+If publishing stops partway through, rerun the execute command to resume.
+When a publish fails, the script skips the package only if that exact version
+is available on crates.io; otherwise it stops. Skipping does not publish or
+verify any local changes to an already published version.
