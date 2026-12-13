@@ -70,6 +70,16 @@ mod message;
 #[cfg(all(test, feature = "link"))]
 mod tests;
 
+#[cfg(any(
+    target_os = "freebsd",
+    not(any(
+        target_os = "linux",
+        target_os = "fuchsia",
+        target_os = "android",
+        target_os = "freebsd"
+    ))
+))]
+mod address_family_wire;
 pub(crate) mod ip;
 
 #[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]

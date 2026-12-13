@@ -18,11 +18,14 @@ use crate::{
         BridgeVlanTunnelInfo, In6AddrGenMode, Inet6CacheInfo, Inet6DevConf,
         Inet6IfaceFlags, InetDevConf, InfoBridge, InfoBridgePort, InfoData,
         InfoKind, InfoPortData, InfoPortKind, LinkAttribute, LinkHeader,
-        LinkInfo, LinkLayerType, LinkMessage, LinkMode, LinkProtoInfoBridge,
-        LinkXdp, Map, State, Stats, Stats64, VlanProtocol, XdpAttached,
+        LinkInfo, LinkLayerType, LinkMessage, LinkMode, LinkXdp, Map, State,
+        Stats, Stats64, VlanProtocol, XdpAttached,
     },
     AddressFamily,
 };
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::link::LinkProtoInfoBridge;
 
 #[test]
 fn test_parse_link_bridge_no_extention_mask() {
@@ -798,6 +801,7 @@ fn test_parse_link_bridge_stp_mode() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn test_parse_link_bridge_port_neigh_forward_grat() {
     // nlmon capture (netlink message header removed) of the iproute2 request
     // message of command:

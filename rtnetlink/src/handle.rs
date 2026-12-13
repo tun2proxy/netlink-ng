@@ -7,7 +7,7 @@ use netlink_packet_core::NetlinkMessage;
 use netlink_packet_route::RouteNetlinkMessage;
 use netlink_proto::{sys::SocketAddr, ConnectionHandle, NetlinkProtoError};
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::NetnsHandle;
 use crate::{
     AddrLabelHandle, AddressHandle, Error, LinkHandle, NeighbourHandle,
@@ -114,7 +114,7 @@ impl Handle {
     }
 
     /// Create a new handle for network namespace requests.
-    #[cfg(not(target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub fn netns(&self) -> NetnsHandle {
         NetnsHandle::new(self.clone())
     }

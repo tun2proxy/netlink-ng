@@ -15,6 +15,7 @@ mod loopback;
 #[cfg(test)]
 mod metrics;
 #[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod mpls;
 #[cfg(test)]
 mod multipath;

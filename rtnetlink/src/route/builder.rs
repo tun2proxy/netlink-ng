@@ -5,7 +5,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
-#[cfg(all(not(target_os = "android"), not(target_os = "freebsd")))]
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use netlink_packet_route::route::{MplsLabel, RouteMplsIpTunnel};
 #[cfg(not(target_os = "android"))]
 use netlink_packet_route::route::{
@@ -101,7 +101,7 @@ impl<T> RouteMessageBuilder<T> {
     }
 
     /// Sets the output MPLS encapsulation labels.
-    #[cfg(all(not(target_os = "android"), not(target_os = "freebsd")))]
+    #[cfg(any(target_os = "linux", target_os = "fuchsia"))]
     pub fn output_mpls(mut self, labels: Vec<MplsLabel>) -> Self {
         if labels.is_empty() {
             return self;
@@ -649,7 +649,7 @@ impl Default for RouteMessageBuilder<IpAddr> {
     }
 }
 
-#[cfg(all(not(target_os = "android"), not(target_os = "freebsd")))]
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 impl RouteMessageBuilder<MplsLabel> {
     /// Create a neutral `RouteMessageBuilder` with [AddressFamily::Mpls].
     ///
@@ -696,7 +696,7 @@ impl RouteMessageBuilder<MplsLabel> {
         self
     }
 }
-#[cfg(all(not(target_os = "android"), not(target_os = "freebsd")))]
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 impl Default for RouteMessageBuilder<MplsLabel> {
     fn default() -> Self {
         Self::new()
@@ -788,7 +788,7 @@ impl RouteNextHopBuilder {
     }
 
     /// Sets the nexthop MPLS encapsulation labels.
-    #[cfg(all(not(target_os = "android"), not(target_os = "freebsd")))]
+    #[cfg(any(target_os = "linux", target_os = "fuchsia"))]
     pub fn mpls(mut self, labels: Vec<MplsLabel>) -> Self {
         if labels.is_empty() {
             return self;

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(not(target_os = "freebsd"))]
 use futures_util::stream::TryStreamExt;
+#[cfg(not(target_os = "freebsd"))]
 use netlink_packet_route::{
     link::{LinkAttribute, LinkExtentMask},
     AddressFamily,
 };
+#[cfg(not(target_os = "freebsd"))]
 use rtnetlink::{new_connection, Error, Handle};
 
 #[cfg(target_os = "freebsd")]
@@ -45,6 +48,7 @@ async fn main() -> Result<(), ()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "freebsd"))]
 async fn get_link_by_index(handle: Handle, index: u32) -> Result<(), Error> {
     let mut links = handle.link().get().match_ifindex(index).execute();
     let msg = if let Some(msg) = links.try_next().await? {
@@ -68,6 +72,7 @@ async fn get_link_by_index(handle: Handle, index: u32) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(not(target_os = "freebsd"))]
 async fn get_link_by_name(
     handle: Handle,
     name: impl Into<String>,
@@ -84,6 +89,7 @@ async fn get_link_by_name(
     Ok(())
 }
 
+#[cfg(not(target_os = "freebsd"))]
 async fn dump_links(handle: Handle) -> Result<(), Error> {
     let mut links = handle.link().dump().execute();
     'outer: while let Some(msg) = links.try_next().await? {

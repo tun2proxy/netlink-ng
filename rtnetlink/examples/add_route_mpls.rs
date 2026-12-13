@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use std::env;
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use ipnetwork::IpNetwork;
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use netlink_packet_route::route::MplsLabel;
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use rtnetlink::{new_connection, Error, Handle, RouteMessageBuilder};
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 #[tokio::main]
 async fn main() -> Result<(), ()> {
     let args: Vec<String> = env::args().collect();
@@ -49,6 +54,10 @@ async fn main() -> Result<(), ()> {
     Ok(())
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "fuchsia")))]
+fn main() {}
+
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 async fn add_route_mpls(
     input_label: MplsLabel,
     gateway: &IpNetwork,
@@ -64,6 +73,7 @@ async fn add_route_mpls(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 fn usage() {
     eprintln!(
         "\

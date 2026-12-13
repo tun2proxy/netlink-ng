@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -25,6 +25,9 @@ jobs:
       - name: Lint with Clippy
         if: always()
         run: cargo clippy --all -- -D warnings
+      - name: Build
+        if: always()
+        run: cargo build --workspace --all-features
       - name: Test all crates and features (Linux)
         if: always()
         run: >-
@@ -37,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -47,6 +50,9 @@ jobs:
       - name: Lint with Clippy
         if: always()
         run: cargo clippy --all-features -- -D warnings
+      - name: Build
+        if: always()
+        run: cargo build --workspace --all-features
       - name: Test all crates and features (macOS)
         if: always()
         run: cargo test --workspace --all-features
@@ -57,11 +63,13 @@ jobs:
     strategy:
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test all crates and features (FreeBSD)
         if: always()
-        uses: vmactions/freebsd-vm@v1.6.0
+        uses: vmactions/freebsd-vm@v1.6.1
         with:
           release: "15.1"
           prepare: pkg install -y rust
-          run: cargo test --workspace --all-features
+          run: |
+            cargo build --workspace --all-features
+            cargo test --workspace --all-features

@@ -64,7 +64,7 @@ mod link;
 mod macros;
 mod multicast;
 mod neighbour;
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod netns;
 mod route;
 mod rule;
@@ -100,7 +100,7 @@ pub use crate::connection::{
     target_os = "android"
 ))]
 pub use crate::link::LinkBridgeVlan;
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use crate::netns::{
     NetnsAssignNsidRequest, NetnsGetNsidRequest, NetnsHandle, NetworkNamespace,
     NsidAssignment,

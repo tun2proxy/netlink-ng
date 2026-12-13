@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::env;
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use rtnetlink::NetworkNamespace;
 
-#[cfg(target_os = "freebsd")]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn main() -> () {}
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[async_std::main]
 async fn main() -> Result<(), String> {
     env_logger::init();
@@ -24,6 +25,7 @@ async fn main() -> Result<(), String> {
         .map_err(|e| format!("{e}"))
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn usage() {
     eprintln!(
         "usage:

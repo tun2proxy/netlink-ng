@@ -62,7 +62,7 @@ impl QDiscNewRequest {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 mod test {
     use std::{fs::File, os::fd::AsFd, path::Path};
 

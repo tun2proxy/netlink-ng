@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "fuchsia",
+    target_os = "android"
+))]
 use futures_util::stream::TryStreamExt;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "fuchsia",
+    target_os = "android"
+))]
 use rtnetlink::{
     new_connection,
     packet_route::{
@@ -10,6 +20,7 @@ use rtnetlink::{
     Handle, LinkBridge, LinkBridgeVlan, LinkDummy, LinkUnspec,
 };
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn create_bridge_and_get_index(handle: &Handle) -> Result<u32, String> {
     handle
         .link()
@@ -37,6 +48,7 @@ async fn create_bridge_and_get_index(handle: &Handle) -> Result<u32, String> {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn create_dummy_and_attach_to_bridge(
     handle: &Handle,
     bridge_index: u32,
@@ -70,6 +82,7 @@ async fn create_dummy_and_attach_to_bridge(
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn set_bridge_vlan(
     handle: &Handle,
     bridge_index: u32,
@@ -96,6 +109,7 @@ async fn set_bridge_vlan(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn dump_bridge_vlan(
     handle: &rtnetlink::Handle,
 ) -> Result<(), rtnetlink::Error> {
@@ -132,6 +146,7 @@ async fn dump_bridge_vlan(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn del_bridge_vlan(
     handle: &Handle,
     bridge_index: u32,
@@ -157,6 +172,7 @@ async fn del_bridge_vlan(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 async fn cleanup(
     handle: &Handle,
     bridge_index: u32,
@@ -168,6 +184,7 @@ async fn cleanup(
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia", target_os = "android"))]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (connection, handle, _) = new_connection().unwrap();
@@ -195,3 +212,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "fuchsia",
+    target_os = "android"
+)))]
+fn main() {}

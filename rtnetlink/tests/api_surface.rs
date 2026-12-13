@@ -39,14 +39,17 @@ fn crate_root_types_are_nameable() {
         RuleDelRequest, RuleDumpRequest, RuleGetRequest, RuleHandle,
         RuleMessageBuilder, RuleNewRequest,
     };
-    #[cfg(not(target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     use rtnetlink::{
         NetnsAssignNsidRequest, NetnsGetNsidRequest, NetnsHandle,
-        NetworkNamespace, NsidAssignment, QDiscDelRequest, QDiscGetRequest,
-        QDiscHandle, QDiscNewRequest, TcMessageBuilder, TcTarget,
-        TrafficChainGetRequest, TrafficChainHandle, TrafficClassGetRequest,
-        TrafficClassHandle, TrafficFilterDelRequest, TrafficFilterGetRequest,
-        TrafficFilterHandle, TrafficFilterNewRequest,
+        NetworkNamespace, NsidAssignment,
+    };
+    #[cfg(not(target_os = "freebsd"))]
+    use rtnetlink::{
+        QDiscDelRequest, QDiscGetRequest, QDiscHandle, QDiscNewRequest,
+        TcMessageBuilder, TcTarget, TrafficChainGetRequest, TrafficChainHandle,
+        TrafficClassGetRequest, TrafficClassHandle, TrafficFilterDelRequest,
+        TrafficFilterGetRequest, TrafficFilterHandle, TrafficFilterNewRequest,
     };
 }
 
@@ -157,7 +160,7 @@ fn link_name_arguments_accept_owned_strings() {
     let _ = LinkUnspec::new_with_name(name);
 }
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn namespace_name_arguments_accept_owned_strings() {
     use rtnetlink::NetworkNamespace;

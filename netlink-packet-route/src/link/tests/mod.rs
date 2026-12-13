@@ -2,7 +2,10 @@
 
 #[cfg(feature = "link-af-spec")]
 mod afspec;
-#[cfg(feature = "link-info")]
+#[cfg(all(
+    feature = "link-info",
+    any(target_os = "linux", target_os = "android")
+))]
 mod amt;
 #[cfg(feature = "link-info")]
 mod bareudp;
@@ -71,10 +74,18 @@ mod vti;
 mod vxcan;
 #[cfg(all(feature = "link-af-spec", feature = "link-info"))]
 mod vxlan;
-#[cfg(all(feature = "link-af-spec", feature = "link-info"))]
+#[cfg(all(
+    feature = "link-af-spec",
+    feature = "link-info",
+    any(target_os = "linux", target_os = "android")
+))]
 mod wireguard;
 mod wireless;
-#[cfg(all(feature = "link-af-spec", feature = "link-info"))]
+#[cfg(all(
+    feature = "link-af-spec",
+    feature = "link-info",
+    any(target_os = "linux", target_os = "android")
+))]
 mod wwan;
 mod xdp;
 #[cfg(feature = "link-info")]

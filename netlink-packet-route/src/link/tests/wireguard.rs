@@ -15,6 +15,7 @@ use crate::{
 
 /// nlmon capture of kernel reply of `ip link show cn`
 #[test]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn test_parsing_link_wireguard() {
     let raw = vec![
         0x00, 0x00, 0xfe, 0xff, 0x03, 0x00, 0x00, 0x00, 0xd1, 0x00, 0x01, 0x00,

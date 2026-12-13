@@ -12,15 +12,16 @@
 //   sudo cargo run --example add_netns -- test-ns
 //   sudo cargo run --example add_netns -- test-ns 42
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::env;
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use rtnetlink::{new_connection, NetworkNamespace, NsidAssignment};
 
-#[cfg(target_os = "freebsd")]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn main() -> () {}
 
-#[cfg(not(target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();

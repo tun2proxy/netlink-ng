@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use libc::NETLINK_ROUTE;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use netlink_packet_core::{
     Emitable, NetlinkHeader, NetlinkMessage, NetlinkPayload, NLM_F_DUMP,
     NLM_F_REQUEST,
 };
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use netlink_packet_route::{
     neighbour_table::NeighbourTableMessage, RouteNetlinkMessage,
 };
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use netlink_sys::{Socket, SocketAddr};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn main() {
     let socket = Socket::new(NETLINK_ROUTE as isize).unwrap();
     let _port_number = socket.bind_auto().unwrap().port_number();
@@ -50,6 +55,7 @@ fn main() {
                 ) => {
                     println!("HAHA {entry:?}");
                 }
+
                 NetlinkPayload::Error(err) => {
                     eprintln!("Received a netlink error message: {err:?}");
                     return;
@@ -65,3 +71,6 @@ fn main() {
         }
     }
 }
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn main() {}

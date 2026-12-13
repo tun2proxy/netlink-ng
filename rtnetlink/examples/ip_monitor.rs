@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use futures_util::stream::StreamExt;
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 use rtnetlink::{
     new_multicast_connection, proto::NetlinkProtoError, MulticastGroup,
 };
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 #[tokio::main]
 async fn main() -> Result<(), String> {
     // conn - `Connection` that has a netlink socket which is a `Future` that
@@ -50,6 +53,7 @@ async fn main() -> Result<(), String> {
                 report(error);
                 return Ok(());
             }
+
         }
     }
 
@@ -58,9 +62,13 @@ async fn main() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "fuchsia"))]
 fn report(error: Option<std::sync::Arc<NetlinkProtoError>>) {
     match error {
         Some(error) => eprintln!("connection closed: {error}"),
         None => eprintln!("connection closed"),
     }
 }
+
+#[cfg(not(any(target_os = "linux", target_os = "fuchsia")))]
+fn main() {}

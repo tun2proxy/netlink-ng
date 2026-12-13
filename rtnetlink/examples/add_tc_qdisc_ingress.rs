@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::env;
-
+#[cfg(not(target_os = "freebsd"))]
 use rtnetlink::{new_connection, TcMessageBuilder};
+#[cfg(not(target_os = "freebsd"))]
+use std::env;
 
 #[cfg(target_os = "freebsd")]
 fn main() -> () {}
@@ -33,6 +34,7 @@ async fn main() -> Result<(), ()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "freebsd"))]
 fn usage() {
     eprintln!(
         "usage:

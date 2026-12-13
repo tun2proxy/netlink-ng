@@ -3,12 +3,15 @@ use netlink_packet_core::{Emitable, Parseable};
 
 use crate::{
     link::{
-        link_flag::LinkFlags, AfSpecMctp, AfSpecUnspec, LinkAttribute,
-        LinkHeader, LinkLayerType, LinkMessage, LinkMode, LinkXdp, Map,
-        MctpPhysBinding, State, Stats, Stats64, XdpAttached,
+        link_flag::LinkFlags, LinkAttribute, LinkHeader, LinkLayerType,
+        LinkMessage, LinkMode, LinkXdp, Map, State, Stats, Stats64,
+        XdpAttached,
     },
     AddressFamily,
 };
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::link::{AfSpecMctp, AfSpecUnspec, MctpPhysBinding};
 
 #[test]
 fn test_empty_af_spec() {
@@ -193,6 +196,7 @@ fn test_empty_af_spec() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn test_af_spec_mctp_net() {
     #[rustfmt::skip]
     let raw = vec![
@@ -236,6 +240,7 @@ fn test_af_spec_mctp_net() {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn test_af_spec_mctp_binding() {
     #[rustfmt::skip]
     let raw = vec![

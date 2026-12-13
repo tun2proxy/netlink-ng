@@ -8,7 +8,7 @@ mod del_qdisc;
 mod get;
 mod handle;
 mod target;
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 mod test;
 
 pub use self::{
