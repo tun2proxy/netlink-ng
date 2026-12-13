@@ -40,10 +40,10 @@
 //!     // - `handle` is a `Handle` to the `Connection`. We use it to send
 //!     //   netlink messages and receive responses to these messages.
 //!     //
-//!     // - `messages` is a channel receiver through which we receive
-//!     //   messages that we have not solicited, ie that are not
+//!     // - `messages` is a stream through which we receive messages
+//!     //   that we have not solicited, ie that are not
 //!     //   response to a request we made. In this example, we'll receive
-//!     //   the audit event through that channel.
+//!     //   the audit event through that stream.
 //!     let (conn, mut handle, mut messages) = new_connection(libc::NETLINK_AUDIT as isize)
 //!         .map_err(|e| format!("Failed to create a new netlink connection: {}", e))?;
 //!
@@ -88,9 +88,16 @@
 //!         }
 //!     });
 //!
-//!     // Finally, start receiving event through the `messages` channel.
+//!     // Finally, start receiving events through the `messages` stream.
 //!     println!("Starting to print audit events... press ^C to interrupt");
-//!     while let Some((message, _addr)) = messages.next().await {
+//!     while let Some(item) = messages.next().await {
+//!         let (message, _addr) = match item {
+//!             Ok(item) => item,
+//!             Err(e) => {
+//!                 eprintln!("connection error: {}", e);
+//!                 break;
+//!             }
+//!         };
 //!         if let NetlinkPayload::Error(err_message) = message.payload {
 //!             eprintln!("received an error message: {:?}", err_message);
 //!         } else {
@@ -107,10 +114,9 @@
 //! This example shows how to use `netlink-proto` with the ROUTE
 //! protocol.
 //!
-//! Here we do not use `netlink_proto::new_connection()`, and instead
-//! create the socket manually and use call `send()` and `receive()`
-//! directly. In the previous example, the `NetlinkFramed` was wrapped
-//! in a `Connection` which was polled automatically by the runtime.
+//! The `Connection` is spawned so it keeps polling the netlink socket in the
+//! background, while the handle sends the dump request. The returned response
+//! stream yields the messages that belong to that request.
 //!
 //! ```rust,no_run
 //! # #[cfg(feature = "tokio_socket")]
@@ -120,6 +126,7 @@
 //! use netlink_packet_core::{
 //!     DecodeError,
 //!     Emitable,
+//!     EmitWriter,
 //!     EncodeError,
 //!     NetlinkDeserializable,
 //!     NetlinkHeader,
@@ -215,31 +222,37 @@ mod codecs;
 pub use crate::codecs::{NetlinkCodec, NetlinkMessageCodec};
 
 mod framed;
-pub use crate::framed::NetlinkFramed;
+
+mod stream;
+pub use crate::stream::{NetlinkResponseStream, NetlinkUnsolicitedStream};
 
 mod protocol;
-pub(crate) use self::protocol::{Protocol, Response};
+pub(crate) use self::protocol::{Protocol, RequestToken, Response};
 pub(crate) type Request<T> = self::protocol::Request<
     UnboundedSender<
         Result<crate::packet::NetlinkMessage<T>, crate::NetlinkProtoError>,
     >,
 >;
-pub(crate) type ResponseStream<T> = UnboundedReceiver<
-    Result<crate::packet::NetlinkMessage<T>, crate::NetlinkProtoError>,
+pub(crate) type UnsolicitedItem<T> = Result<
+    (crate::packet::NetlinkMessage<T>, crate::sys::SocketAddr),
+    crate::NetlinkProtoError,
 >;
-
 mod shutdown;
 
 mod connection;
 pub use crate::connection::Connection;
+#[cfg(any(feature = "tokio_socket", feature = "smol_socket"))]
+use crate::connection::DefaultSocket;
 
 mod errors;
 pub use crate::errors::NetlinkProtoError;
 
 mod handle;
-pub use crate::handle::{ConnectionHandle, ReplyExpectation};
+pub use crate::handle::{
+    ConnectionClosedFuture, ConnectionHandle, ReplyExpectation,
+};
 
-use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures_channel::mpsc::{UnboundedSender, unbounded};
 use std::{
     fmt::Debug,
     sync::{Arc, atomic::AtomicU32},
@@ -276,7 +289,7 @@ pub mod sys {
 ///
 /// Most of the time, users will want to spawn the `Connection` on an async
 /// runtime, and use the handle to send messages.
-#[cfg(feature = "tokio_socket")]
+#[cfg(any(feature = "tokio_socket", feature = "smol_socket"))]
 #[allow(clippy::type_complexity)]
 pub fn new_connection<T>(
     protocol: isize,
@@ -284,7 +297,7 @@ pub fn new_connection<T>(
     (
         Connection<T>,
         ConnectionHandle<T>,
-        UnboundedReceiver<(packet::NetlinkMessage<T>, sys::SocketAddr)>,
+        NetlinkUnsolicitedStream<T>,
     ),
     NetlinkProtoError,
 >
@@ -294,11 +307,19 @@ where
         + packet::NetlinkDeserializable
         + Unpin,
 {
-    new_connection_with_codec(protocol)
+    new_connection_with_codec::<T, NetlinkCodec>(protocol)
 }
 
-/// Variant of [`new_connection`] that allows specifying a socket type to use
-/// for async handling
+#[cfg_attr(
+    any(feature = "tokio_socket", feature = "smol_socket"),
+    doc = "Variant of [`new_connection`] that allows specifying a socket type \
+           to use for async handling"
+)]
+#[cfg_attr(
+    not(any(feature = "tokio_socket", feature = "smol_socket")),
+    doc = "Variant of `new_connection` that allows specifying a socket type \
+           to use for async handling"
+)]
 #[allow(clippy::type_complexity)]
 pub fn new_connection_with_socket<T, S>(
     protocol: isize,
@@ -306,7 +327,7 @@ pub fn new_connection_with_socket<T, S>(
     (
         Connection<T, S>,
         ConnectionHandle<T>,
-        UnboundedReceiver<(packet::NetlinkMessage<T>, sys::SocketAddr)>,
+        NetlinkUnsolicitedStream<T>,
     ),
     NetlinkProtoError,
 >
@@ -317,7 +338,7 @@ where
         + Unpin,
     S: sys::AsyncSocket,
 {
-    new_connection_with_codec(protocol)
+    new_connection_with_socket_and_codec::<T, S, NetlinkCodec>(protocol)
 }
 
 /// Create the sequence number counter shared by a connection and its handle.
@@ -328,16 +349,54 @@ fn new_sequence() -> Arc<AtomicU32> {
     Arc::new(AtomicU32::new(1))
 }
 
-/// Variant of [`new_connection`] that allows specifying a socket type to use
-/// for async handling and a special codec
+#[cfg(any(feature = "tokio_socket", feature = "smol_socket"))]
+#[cfg_attr(
+    any(feature = "tokio_socket", feature = "smol_socket"),
+    doc = "Variant of [`new_connection`] that allows specifying a codec"
+)]
+#[cfg_attr(
+    not(any(feature = "tokio_socket", feature = "smol_socket")),
+    doc = "Variant of `new_connection` that allows specifying a codec"
+)]
 #[allow(clippy::type_complexity)]
-pub fn new_connection_with_codec<T, S, C>(
+pub fn new_connection_with_codec<T, C>(
+    protocol: isize,
+) -> Result<
+    (
+        Connection<T, DefaultSocket, C>,
+        ConnectionHandle<T>,
+        NetlinkUnsolicitedStream<T>,
+    ),
+    NetlinkProtoError,
+>
+where
+    T: Debug
+        + packet::NetlinkMessagePayload
+        + packet::NetlinkDeserializable
+        + Unpin,
+    C: NetlinkMessageCodec,
+{
+    new_connection_with_socket_and_codec::<T, DefaultSocket, C>(protocol)
+}
+
+#[cfg_attr(
+    any(feature = "tokio_socket", feature = "smol_socket"),
+    doc = "Variant of [`new_connection`] that allows specifying a socket type \
+           and a special codec"
+)]
+#[cfg_attr(
+    not(any(feature = "tokio_socket", feature = "smol_socket")),
+    doc = "Variant of `new_connection` that allows specifying a socket type \
+           and a special codec"
+)]
+#[allow(clippy::type_complexity)]
+pub fn new_connection_with_socket_and_codec<T, S, C>(
     protocol: isize,
 ) -> Result<
     (
         Connection<T, S, C>,
         ConnectionHandle<T>,
-        UnboundedReceiver<(packet::NetlinkMessage<T>, sys::SocketAddr)>,
+        NetlinkUnsolicitedStream<T>,
     ),
     NetlinkProtoError,
 >
@@ -350,26 +409,71 @@ where
     C: NetlinkMessageCodec,
 {
     let (requests_tx, requests_rx) = unbounded::<Request<T>>();
-    let (messages_tx, messages_rx) =
-        unbounded::<(packet::NetlinkMessage<T>, sys::SocketAddr)>();
+    let (cancellations_tx, cancellations_rx) = unbounded::<RequestToken>();
+    let (messages_tx, messages_rx) = unbounded::<UnsolicitedItem<T>>();
     let shared = Arc::new(shutdown::Shared::new());
     let sequence = new_sequence();
     Ok((
-        Connection::new(requests_rx, messages_tx, shared.clone(), protocol)?,
-        ConnectionHandle::<T>::new::<C>(requests_tx, shared, sequence),
-        messages_rx,
+        Connection::new(
+            requests_rx,
+            cancellations_rx,
+            messages_tx,
+            shared.clone(),
+            protocol,
+        )?,
+        ConnectionHandle::<T>::new::<C>(
+            requests_tx,
+            cancellations_tx,
+            shared,
+            sequence,
+        ),
+        NetlinkUnsolicitedStream::new(messages_rx),
     ))
 }
 
-/// Variant of [`new_connection`] that allows specifying a socket type to use
-/// for async handling, a special codec and a socket
+#[cfg_attr(
+    any(feature = "tokio_socket", feature = "smol_socket"),
+    doc = "Variant of [`new_connection`] that takes an existing socket"
+)]
+#[cfg_attr(
+    not(any(feature = "tokio_socket", feature = "smol_socket")),
+    doc = "Variant of `new_connection` that takes an existing socket"
+)]
+#[allow(clippy::type_complexity)]
+pub fn from_socket<T, S>(
+    socket: S,
+) -> (
+    Connection<T, S>,
+    ConnectionHandle<T>,
+    NetlinkUnsolicitedStream<T>,
+)
+where
+    T: Debug
+        + packet::NetlinkMessagePayload
+        + packet::NetlinkDeserializable
+        + Unpin,
+    S: sys::AsyncSocket,
+{
+    from_socket_with_codec::<T, S, NetlinkCodec>(socket)
+}
+
+#[cfg_attr(
+    any(feature = "tokio_socket", feature = "smol_socket"),
+    doc = "Variant of [`new_connection`] that takes an existing socket and a \
+           special codec"
+)]
+#[cfg_attr(
+    not(any(feature = "tokio_socket", feature = "smol_socket")),
+    doc = "Variant of `new_connection` that takes an existing socket and a \
+           special codec"
+)]
 #[allow(clippy::type_complexity)]
 pub fn from_socket_with_codec<T, S, C>(
     socket: S,
 ) -> (
     Connection<T, S, C>,
     ConnectionHandle<T>,
-    UnboundedReceiver<(packet::NetlinkMessage<T>, sys::SocketAddr)>,
+    NetlinkUnsolicitedStream<T>,
 )
 where
     T: Debug
@@ -380,18 +484,24 @@ where
     C: NetlinkMessageCodec,
 {
     let (requests_tx, requests_rx) = unbounded::<Request<T>>();
-    let (messages_tx, messages_rx) =
-        unbounded::<(packet::NetlinkMessage<T>, sys::SocketAddr)>();
+    let (cancellations_tx, cancellations_rx) = unbounded::<RequestToken>();
+    let (messages_tx, messages_rx) = unbounded::<UnsolicitedItem<T>>();
     let shared = Arc::new(shutdown::Shared::new());
     let sequence = new_sequence();
     (
         Connection::from_socket(
             requests_rx,
+            cancellations_rx,
             messages_tx,
             shared.clone(),
             socket,
         ),
-        ConnectionHandle::<T>::new::<C>(requests_tx, shared, sequence),
-        messages_rx,
+        ConnectionHandle::<T>::new::<C>(
+            requests_tx,
+            cancellations_tx,
+            shared,
+            sequence,
+        ),
+        NetlinkUnsolicitedStream::new(messages_rx),
     )
 }

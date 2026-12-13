@@ -3,14 +3,15 @@
 use std::{
     fmt::Debug,
     future::Future,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    task::{Context, Poll},
 };
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
-use futures_util::Stream;
 use log::trace;
 use netlink_packet_core::{
     EncodeError, NLM_F_ACK, NLM_F_ECHO, NLM_F_REQUEST, NetlinkMessage,
@@ -18,7 +19,7 @@ use netlink_packet_core::{
 };
 
 use crate::{
-    NetlinkMessageCodec, Request, ResponseStream,
+    NetlinkMessageCodec, NetlinkResponseStream, Request, RequestToken,
     errors::NetlinkProtoError,
     protocol::OutgoingMessage,
     shutdown::{Closed, Shared},
@@ -29,6 +30,7 @@ use crate::{
 /// [`ConnectionHandle::request_batch_with_expectation`] should be delivered
 /// through the returned stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReplyExpectation {
     /// Wait for the response of the message.
     Expected,
@@ -36,6 +38,32 @@ pub enum ReplyExpectation {
     /// error messages, is forwarded to the unsolicited messages stream
     /// instead of the stream returned by the request.
     NotExpected,
+}
+
+/// A future returned by [`ConnectionHandle::closed`].
+///
+/// It resolves to the error that caused the connection to stop, or `Ok(())`
+/// if the connection shut down cleanly.
+#[derive(Debug)]
+#[must_use = "futures do nothing unless polled"]
+pub struct ConnectionClosedFuture {
+    closed: Closed,
+}
+
+impl ConnectionClosedFuture {
+    fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            closed: Closed::new(shared),
+        }
+    }
+}
+
+impl Future for ConnectionClosedFuture {
+    type Output = Result<(), Arc<NetlinkProtoError>>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.get_mut().closed).poll(cx)
+    }
 }
 
 /// A handle used to send requests over a fallible netlink connection.
@@ -47,11 +75,12 @@ where
     requests_tx: UnboundedSender<Request<T>>,
     shared: Arc<Shared>,
     sequence: Arc<AtomicU32>,
-    encode: fn(NetlinkMessage<T>, &mut Vec<u8>) -> Result<(), EncodeError>,
+    cancellations_tx: UnboundedSender<RequestToken>,
+    encode: fn(&NetlinkMessage<T>, &mut Vec<u8>) -> Result<(), EncodeError>,
 }
 
 fn encode_with<T, C>(
-    message: NetlinkMessage<T>,
+    message: &NetlinkMessage<T>,
     buffer: &mut Vec<u8>,
 ) -> Result<(), EncodeError>
 where
@@ -61,12 +90,35 @@ where
     C::encode(message, buffer)
 }
 
+fn next_sequence(sequence: &AtomicU32) -> u32 {
+    loop {
+        let current = sequence.load(Ordering::Relaxed);
+        let next = match current {
+            0 | u32::MAX => 1,
+            _ => current + 1,
+        };
+        if sequence
+            .compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_ok()
+            && current != 0
+        {
+            return current;
+        }
+    }
+}
+
 impl<T> ConnectionHandle<T>
 where
     T: Debug + NetlinkMessagePayload,
 {
     pub(crate) fn new<C>(
         requests_tx: UnboundedSender<Request<T>>,
+        cancellations_tx: UnboundedSender<RequestToken>,
         shared: Arc<Shared>,
         sequence: Arc<AtomicU32>,
     ) -> Self
@@ -77,19 +129,17 @@ where
             requests_tx,
             shared,
             sequence,
+            cancellations_tx,
             encode: encode_with::<T, C>,
         }
     }
 
     /// A future that completes once the connection has terminated.
     ///
-    /// It resolves to the error that caused the connection to stop, or `None`
-    /// if the connection shut down cleanly (or was dropped without
-    /// completing).
-    pub fn closed(
-        &self,
-    ) -> impl Future<Output = Option<Arc<NetlinkProtoError>>> + use<T> {
-        Closed::new(self.shared.clone())
+    /// It resolves to the error that caused the connection to stop, or
+    /// `Ok(())` if the connection shut down cleanly.
+    pub fn closed(&self) -> ConnectionClosedFuture {
+        ConnectionClosedFuture::new(self.shared.clone())
     }
 
     /// Send a new request and get the response as a stream of messages. Note
@@ -97,13 +147,17 @@ where
     ///
     /// - **acknowledgments**: when an acknowledgment is received, the stream is
     ///   closed
-    /// - **end of dump messages**: similarly, upon receiving an "end of dump"
-    ///   message, the stream is closed
+    /// - **end of dump messages**: similarly, upon receiving a successful "end
+    ///   of dump" message, the stream is closed. An end-of-dump message
+    ///   reporting a dump failure is forwarded as the final item so that a
+    ///   truncated dump is not mistaken for a complete one.
     ///
     /// A response is expected for the request when the `NLM_F_REQUEST`,
     /// `NLM_F_ACK` or `NLM_F_ECHO` flag is set, like other netlink users such
     /// as `iproute2`. If the destination never sends a reply, the returned
-    /// stream never closes. Use
+    /// stream never closes unless it is dropped or closed. Dropping or closing
+    /// the stream stops the connection from tracking the pending request; the
+    /// request itself is still sent if it has not been sent yet. Use
     /// [`ConnectionHandle::request_batch_with_expectation`] to explicitly
     /// describe whether a response is expected for each message.
     ///
@@ -114,10 +168,7 @@ where
         &self,
         message: NetlinkMessage<T>,
         destination: SocketAddr,
-    ) -> Result<
-        impl Stream<Item = Result<NetlinkMessage<T>, NetlinkProtoError>> + use<T>,
-        NetlinkProtoError,
-    > {
+    ) -> Result<NetlinkResponseStream<T>, NetlinkProtoError> {
         self.request_batch([message], destination)
     }
 
@@ -132,15 +183,16 @@ where
     /// kernels older than 6.10): use
     /// [`ConnectionHandle::request_batch_with_expectation`] for these.
     ///
+    /// Dropping or closing the returned stream stops the connection from
+    /// tracking the pending request, as described for
+    /// [`NetlinkResponseStream`].
+    ///
     /// This method can be used to send NfNetlink messages in batches.
     pub fn request_batch<I>(
         &self,
         messages: I,
         destination: SocketAddr,
-    ) -> Result<
-        impl Stream<Item = Result<NetlinkMessage<T>, NetlinkProtoError>> + use<T, I>,
-        NetlinkProtoError,
-    >
+    ) -> Result<NetlinkResponseStream<T>, NetlinkProtoError>
     where
         I: IntoIterator<Item = NetlinkMessage<T>>,
     {
@@ -172,14 +224,15 @@ where
     /// destination, such as the NfNetlink `BATCH_BEGIN` and `BATCH_END`
     /// messages on kernels older than 6.10, while still expecting responses
     /// for the other messages of the batch.
+    ///
+    /// Dropping or closing the returned stream stops the connection from
+    /// tracking the pending request, as described for
+    /// [`NetlinkResponseStream`].
     pub fn request_batch_with_expectation<I>(
         &self,
         messages: I,
         destination: SocketAddr,
-    ) -> Result<
-        impl Stream<Item = Result<NetlinkMessage<T>, NetlinkProtoError>> + use<T, I>,
-        NetlinkProtoError,
-    >
+    ) -> Result<NetlinkResponseStream<T>, NetlinkProtoError>
     where
         I: IntoIterator<Item = (NetlinkMessage<T>, ReplyExpectation)>,
     {
@@ -218,7 +271,7 @@ where
         &self,
         messages: I,
         destination: SocketAddr,
-    ) -> Result<(Request<T>, ResponseStream<T>), NetlinkProtoError>
+    ) -> Result<(Request<T>, NetlinkResponseStream<T>), NetlinkProtoError>
     where
         I: IntoIterator<Item = (NetlinkMessage<T>, bool)>,
     {
@@ -229,11 +282,11 @@ where
             unbounded::<Result<NetlinkMessage<T>, NetlinkProtoError>>();
         let mut outgoing = Vec::new();
         for (mut message, expects_response) in messages {
-            let sequence_number = self.sequence.fetch_add(1, Ordering::Relaxed);
+            let sequence_number = next_sequence(&self.sequence);
             message.header.sequence_number = sequence_number;
             let expecting_ack = message.header.flags & NLM_F_ACK == NLM_F_ACK;
             let mut buffer = Vec::new();
-            (self.encode)(message, &mut buffer)?;
+            (self.encode)(&message, &mut buffer)?;
             outgoing.push(OutgoingMessage {
                 buffer,
                 sequence_number,
@@ -241,13 +294,21 @@ where
                 expects_response,
             });
         }
+        let token = RequestToken::new();
         let request = Request {
             metadata,
             messages: outgoing.into_boxed_slice(),
             destination,
-            token: Arc::new(()),
+            token: token.clone(),
         };
-        Ok((request, response))
+        Ok((
+            request,
+            NetlinkResponseStream::new(
+                response,
+                token,
+                self.cancellations_tx.clone(),
+            ),
+        ))
     }
 
     fn send_request(
@@ -275,7 +336,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::{fmt::Debug, io, sync::Arc};
+    use std::{
+        fmt::Debug,
+        sync::{Arc, atomic::AtomicU32},
+    };
 
     use futures_channel::mpsc::unbounded;
     use netlink_packet_core::{
@@ -284,10 +348,10 @@ mod tests {
         NetlinkMessagePayload, NetlinkPayload,
     };
 
-    use super::ConnectionHandle;
+    use super::{ConnectionHandle, next_sequence};
     use crate::{
-        NetlinkMessageCodec, Request, new_sequence, shutdown::Shared,
-        sys::SocketAddr,
+        NetlinkMessageCodec, Request, RequestToken, new_sequence,
+        shutdown::Shared, sys::SocketAddr,
     };
 
     #[derive(Debug)]
@@ -322,8 +386,8 @@ mod tests {
 
     impl NetlinkMessageCodec for NoopCodec {
         fn decode<T>(
-            _src: &mut [u8],
-        ) -> io::Result<Option<(NetlinkMessage<T>, usize)>>
+            _src: &[u8],
+        ) -> Result<Option<(NetlinkMessage<T>, usize)>, DecodeError>
         where
             T: NetlinkDeserializable + Debug,
         {
@@ -331,7 +395,7 @@ mod tests {
         }
 
         fn encode<T>(
-            _message: NetlinkMessage<T>,
+            _message: &NetlinkMessage<T>,
             _buffer: &mut Vec<u8>,
         ) -> Result<(), EncodeError>
         where
@@ -342,10 +406,20 @@ mod tests {
     }
 
     #[test]
+    fn sequence_wraps_from_max_to_one() {
+        let sequence = AtomicU32::new(u32::MAX);
+        assert_eq!(next_sequence(&sequence), u32::MAX);
+        assert_eq!(next_sequence(&sequence), 1);
+        assert_eq!(next_sequence(&sequence), 2);
+    }
+
+    #[test]
     fn first_request_uses_non_zero_sequence_number() {
         let (tx, mut rx) = unbounded::<Request<Fake>>();
+        let (cancellations_tx, _) = unbounded::<RequestToken>();
         let handle = ConnectionHandle::<Fake>::new::<NoopCodec>(
             tx,
+            cancellations_tx,
             Arc::new(Shared::new()),
             new_sequence(),
         );
@@ -361,11 +435,17 @@ mod tests {
         assert_eq!(request.messages[0].sequence_number, 1);
     }
 
+    fn assert_send<T: Send>() {}
+
     #[test]
-    fn closed_future_does_not_borrow_the_handle() {
+    fn closed_future_is_send_and_does_not_borrow_the_handle() {
+        assert_send::<crate::ConnectionClosedFuture>();
+
         let (tx, _rx) = unbounded::<Request<Fake>>();
+        let (cancellations_tx, _) = unbounded::<RequestToken>();
         let handle = ConnectionHandle::<Fake>::new::<NoopCodec>(
             tx,
+            cancellations_tx,
             Arc::new(Shared::new()),
             new_sequence(),
         );
@@ -373,5 +453,35 @@ mod tests {
         let closed = handle.closed();
         drop(handle);
         drop(closed);
+    }
+
+    #[test]
+    fn dropping_response_stream_sends_cancellation() {
+        let (tx, mut rx) = unbounded::<Request<Fake>>();
+        let (cancellations_tx, mut cancellations_rx) =
+            unbounded::<RequestToken>();
+        let handle = ConnectionHandle::<Fake>::new::<NoopCodec>(
+            tx,
+            cancellations_tx,
+            Arc::new(Shared::new()),
+            new_sequence(),
+        );
+
+        let response = handle
+            .request(
+                NetlinkMessage::new(
+                    NetlinkHeader::default(),
+                    NetlinkPayload::InnerMessage(Fake),
+                ),
+                SocketAddr::new(0, 0),
+            )
+            .unwrap();
+        let request = rx.try_recv().unwrap();
+        assert!(cancellations_rx.try_recv().is_err());
+
+        drop(response);
+
+        let cancelled = cancellations_rx.try_recv().unwrap();
+        assert!(cancelled.is_same_request(&request.token));
     }
 }

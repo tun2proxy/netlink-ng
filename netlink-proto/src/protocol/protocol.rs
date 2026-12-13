@@ -3,13 +3,12 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map},
     fmt::Debug,
-    sync::Arc,
 };
 
 use log::trace;
 use netlink_packet_core::{NLM_F_MULTIPART, NetlinkMessage, NetlinkPayload};
 
-use super::{OutgoingMessage, Request};
+use super::{OutgoingMessage, Request, RequestToken};
 use crate::sys::SocketAddr;
 
 #[derive(Debug, Eq, PartialEq, Hash)]
@@ -38,7 +37,7 @@ pub(crate) struct Response<T, M> {
 struct PendingRequest<M> {
     expecting_ack: bool,
     metadata: M,
-    token: Arc<()>,
+    token: RequestToken,
 }
 
 #[derive(Debug, Default)]
@@ -142,7 +141,7 @@ where
         } = request;
 
         for message in messages.iter() {
-            if message.expects_response {
+            if message.expects_response && !token.is_cancelled() {
                 let request_id = RequestId::new(
                     message.sequence_number,
                     destination.port_number(),
@@ -160,6 +159,21 @@ where
         self.outgoing_messages.push_back((messages, destination));
     }
 
+    /// Stop tracking every pending message belonging to `token`.
+    pub fn cancel(&mut self, token: RequestToken) {
+        self.pending_requests
+            .retain(|_, pending| !pending.token.is_same_request(&token));
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.pending_requests.is_empty() && self.outgoing_messages.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_request_count(&self) -> usize {
+        self.pending_requests.len()
+    }
+
     /// Drop every pending request, handing its metadata to `fail`.
     ///
     /// Used when the connection terminates: each in-flight request can then be
@@ -168,10 +182,9 @@ where
     pub fn fail_pending(&mut self, mut fail: impl FnMut(M)) {
         let mut failed = Vec::new();
         for (_, pending) in self.pending_requests.drain() {
-            if failed
-                .iter()
-                .any(|token| Arc::ptr_eq(token, &pending.token))
-            {
+            if failed.iter().any(|token: &RequestToken| {
+                token.is_same_request(&pending.token)
+            }) {
                 continue;
             }
             failed.push(pending.token);
@@ -213,20 +226,27 @@ mod tests {
         }
     }
 
-    fn request(messages: Box<[OutgoingMessage]>) -> Request<()> {
+    fn request_with_token(
+        messages: Box<[OutgoingMessage]>,
+        token: RequestToken,
+    ) -> Request<()> {
         Request {
             metadata: (),
             messages,
             destination: SocketAddr::new(0, 0),
-            token: Arc::new(()),
+            token,
         }
+    }
+
+    fn request(messages: Box<[OutgoingMessage]>) -> Request<()> {
+        request_with_token(messages, RequestToken::new())
     }
 
     #[test]
     fn expected_response_registers_pending_request() {
         let mut protocol = new_protocol();
         protocol.request(request(Box::new([outgoing(1, true)])));
-        assert_eq!(protocol.pending_requests.len(), 1);
+        assert_eq!(protocol.pending_request_count(), 1);
         assert!(
             protocol
                 .pending_requests
@@ -239,7 +259,7 @@ mod tests {
     fn unexpected_message_is_not_tracked() {
         let mut protocol = new_protocol();
         protocol.request(request(Box::new([outgoing(1, false)])));
-        assert!(protocol.pending_requests.is_empty());
+        assert_eq!(protocol.pending_request_count(), 0);
         assert_eq!(protocol.outgoing_messages.len(), 1);
     }
 
@@ -257,14 +277,41 @@ mod tests {
     fn expected_response_closes_pending_request() {
         let mut protocol = new_protocol();
         protocol.request(request(Box::new([outgoing(1, true)])));
-        assert_eq!(protocol.pending_requests.len(), 1);
+        assert_eq!(protocol.pending_request_count(), 1);
 
         protocol.handle_message(message(1), SocketAddr::new(0, 0));
 
-        assert!(protocol.pending_requests.is_empty());
+        assert_eq!(protocol.pending_request_count(), 0);
         assert!(protocol.incoming_requests.is_empty());
         assert_eq!(protocol.incoming_responses.len(), 1);
         assert!(protocol.incoming_responses[0].done);
+    }
+
+    #[test]
+    fn cancel_removes_pending_request() {
+        let mut protocol = new_protocol();
+        let token = RequestToken::new();
+        protocol.request(request_with_token(
+            Box::new([outgoing(1, true)]),
+            token.clone(),
+        ));
+        assert_eq!(protocol.pending_request_count(), 1);
+
+        protocol.cancel(token);
+        assert_eq!(protocol.pending_request_count(), 0);
+    }
+
+    #[test]
+    fn cancelled_request_is_not_tracked() {
+        let mut protocol = new_protocol();
+        let token = RequestToken::new();
+        token.cancel();
+
+        protocol
+            .request(request_with_token(Box::new([outgoing(1, true)]), token));
+
+        assert_eq!(protocol.pending_request_count(), 0);
+        assert_eq!(protocol.outgoing_messages.len(), 1);
     }
 
     #[test]
@@ -281,7 +328,7 @@ mod tests {
             metadata: tx.clone(),
             messages: Box::new([outgoing(1, true), outgoing(2, true)]),
             destination: SocketAddr::new(0, 0),
-            token: Arc::new(()),
+            token: RequestToken::new(),
         });
         drop(tx);
 
@@ -296,6 +343,6 @@ mod tests {
             Ok(Err(NetlinkProtoError::ConnectionClosed))
         ));
         assert!(rx.try_recv().is_err());
-        assert!(protocol.pending_requests.is_empty());
+        assert_eq!(protocol.pending_request_count(), 0);
     }
 }
