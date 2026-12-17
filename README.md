@@ -1,6 +1,6 @@
 # netlink-ng
 
-`netlink-ng` is a Rust workspace fork of the `rust-netlink` crates for Linux
+`netlink-ng` is a Rust workspace fork of the [rust-netlink](https://github.com/orgs/rust-netlink/repositories) crates for Linux
 and Android Netlink APIs. The fork publishes renamed crates with an `-ng`
 suffix on crates.io while preserving the original Rust library names, so
 existing source imports continue to work.
